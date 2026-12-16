@@ -965,7 +965,7 @@ const RAW_PLAYERS: RawPlayerInput[] = [
     app: { skin: '#CE9156', hair: '#1C1917', hairStyle: 'short', beard: 'stubble', jerseyNumber: 12 },
   },
   {
-    id: 'p124', name: 'VIPRAJ NIGAM', country: 'India', age: 20, role: 'AR', bowlSpec: 'SPIN',
+    id: 'p124', name: 'Vipraj Nigam', country: 'India', age: 20, role: 'AR', bowlSpec: 'SPIN',
     batStyle: 'Right-hand bat', bowlStyle: 'Right-arm legbreak', setCode: 'UNC', base: 30, prevTeam: 'NONE', rating: 80,
     bio: 'Attacking UP leg-spinner and dynamic lower-order striker.',
     stats: { matches: 11, runs: 165, average: 23.57, strikeRate: 165.00, highScore: '41*', fifties: 0, hundreds: 0, wickets: 13, economy: 7.45, bestBowling: '3/19', catches: 6, iplTitles: 0 },

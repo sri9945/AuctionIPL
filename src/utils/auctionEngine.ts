@@ -143,15 +143,56 @@ export function getNextBidLakhs(room: AuctionRoomDoc, player: AuctionPlayer): nu
 }
 
 /**
+ * Computes practical IPL market valuation in Lakhs using rating, career performance,
+ * nationality scarcity, age curve, and role demand.
+ */
+export function computePlayerMarketValueLakhs(player: AuctionPlayer): number {
+  let anchor = Math.max(player.basePriceLakhs, 80);
+  if (player.ratingBase >= 96) anchor = 1850;
+  else if (player.ratingBase >= 93) anchor = 1525;
+  else if (player.ratingBase >= 90) anchor = 1125;
+  else if (player.ratingBase >= 87) anchor = 760;
+  else if (player.ratingBase >= 84) anchor = 440;
+  else if (player.ratingBase >= 80) anchor = 210;
+  else anchor = Math.max(player.basePriceLakhs * 1.65, 85);
+
+  // Career track record adjustment (0.88x to 1.18x)
+  let perf = 1.0;
+  if (player.stats.matches >= 80) perf += 0.05;
+  if (player.role === 'BAT' || player.role === 'WK') {
+    if (player.stats.strikeRate >= 145 && player.stats.runs >= 1200) perf += 0.08;
+    else if (player.stats.strikeRate < 122 && player.stats.matches > 40) perf -= 0.07;
+  }
+  if (player.role === 'BOWL' || player.role === 'AR') {
+    if (player.stats.wickets >= 80 && player.stats.economy > 0 && player.stats.economy <= 7.9) {
+      perf += 0.09;
+    } else if (player.stats.economy >= 9.3 && player.stats.matches > 25) {
+      perf -= 0.07;
+    }
+  }
+  if (player.stats.iplTitles >= 2) perf += 0.03;
+
+  // IPL Auction Scarcity: Domestic Indian starters & pace all-rounders carry value premium
+  let scarcity = 1.0;
+  if (!player.isOverseas && player.ratingBase >= 84) scarcity += 0.12;
+  if (player.role === 'AR' && player.bowlingSpecialty === 'PACE') scarcity += 0.08;
+  if (player.role === 'WK' && !player.isOverseas) scarcity += 0.08;
+  if (player.age >= 36 && player.ratingBase < 93) scarcity -= 0.14;
+
+  return Math.max(player.basePriceLakhs, Math.round(anchor * perf * scarcity));
+}
+
+/**
  * Intelligent Bot Auction Valuation Engine
- * Evaluates all bot-controlled franchises and returns the winning bot bid (if any).
+ * Evaluates all bot-controlled franchises with value-based pricing & strict IPL purse discipline.
  */
 export function pickBotBid(
   room: AuctionRoomDoc,
   player: AuctionPlayer
 ): { teamId: TeamId; bidLakhs: number } | null {
   const nextBid = getNextBidLakhs(room, player);
-  const candidates: { teamId: TeamId; score: number }[] = [];
+  const candidates: { teamId: TeamId; score: number; ceiling: number }[] = [];
+  const marketFairLakhs = computePlayerMarketValueLakhs(player);
 
   for (const teamId of TEAM_IDS) {
     const team = room.teams[teamId];
@@ -161,47 +202,90 @@ export function pickBotBid(
     if (!canTeamBid(team, player, nextBid)) continue;
 
     const counts = getTeamCounts(team);
+    const decoded = getDecodedSquad(team);
+    const heavyBuys = decoded.filter((s) => s.priceLakhs >= 1000).length;
 
-    // Intrinsic player value in Lakhs derived from ratingBase + set + role scarcity
-    let fairMaxLakhs = player.basePriceLakhs;
-    if (player.ratingBase >= 95) fairMaxLakhs = 2250;
-    else if (player.ratingBase >= 92) fairMaxLakhs = 1750;
-    else if (player.ratingBase >= 89) fairMaxLakhs = 1300;
-    else if (player.ratingBase >= 86) fairMaxLakhs = 900;
-    else if (player.ratingBase >= 83) fairMaxLakhs = 550;
-    else fairMaxLakhs = 260;
-
-    // Need multiplier
+    // Role need & anti-hoarding multiplier
     let needBoost = 1.0;
-    if (player.role === 'WK' && counts.wk === 0) needBoost += 0.25;
-    if (player.role === 'WK' && counts.wk >= 3) needBoost -= 0.35;
-    if (player.bowlingSpecialty === 'PACE' && counts.pacers < 4) needBoost += 0.18;
-    if (player.bowlingSpecialty === 'SPIN' && counts.spinners < 2) needBoost += 0.18;
-    if (player.role === 'AR' && counts.ar < 3) needBoost += 0.16;
-    if (player.role === 'BAT' && counts.bat < 4) needBoost += 0.14;
+    if (player.role === 'WK') {
+      if (counts.wk === 0) needBoost = 1.15;
+      else if (counts.wk === 1) needBoost = 0.92;
+      else needBoost = 0.5;
+    } else if (player.role === 'BAT') {
+      if (counts.bat < 3) needBoost = 1.06;
+      else if (counts.bat >= 6) needBoost = 0.62;
+    } else if (player.role === 'AR') {
+      if (counts.ar < 2) needBoost = 1.1;
+      else if (counts.ar >= 5) needBoost = 0.65;
+    } else if (player.role === 'BOWL') {
+      if (player.bowlingSpecialty === 'PACE' && counts.pacers < 3) needBoost = 1.1;
+      else if (player.bowlingSpecialty === 'SPIN' && counts.spinners < 2) needBoost = 1.1;
+      else if (counts.bowl >= 6) needBoost = 0.62;
+    }
 
-    // Purse discipline: bots with smaller purses cap earlier unless low on total players
-    const purseFactor = Math.min(1.25, Math.max(0.5, team.purseLakhs / 6000));
-    const urgencyFactor = counts.total < 12 && room.queueIndex > 65 ? 1.22 : 1.0;
+    // Overseas slot preservation (avoid burning all 8 OS slots on average players)
+    if (player.isOverseas && counts.overseas >= 6 && player.ratingBase < 91) {
+      needBoost *= 0.58;
+    }
 
-    // Deterministic slight personality per team+player so bids feel lively and varied
+    // Marquee spending restraint: teams that already have 2+ ₹10Cr stars pull back early
+    if (player.ratingBase >= 90 && heavyBuys >= 2) {
+      needBoost *= 0.7;
+    }
+
+    // Budget reservation for filling an 18-player competitive squad
+    const targetSquad = 18;
+    const slotsStillNeeded = Math.max(0, targetSquad - (counts.total + 1));
+    const reservePerSlot =
+      team.purseLakhs > 6500 ? 190 : team.purseLakhs > 3500 ? 115 : 50;
+    const safeMaxSpend = Math.max(0, team.purseLakhs - slotsStillNeeded * reservePerSlot);
+
+    // Single-player purse share cap prevents dumping purse on one player
+    const maxSharePct =
+      player.ratingBase >= 93
+        ? 0.22
+        : player.ratingBase >= 89
+        ? 0.15
+        : player.ratingBase >= 85
+        ? 0.095
+        : 0.05;
+    const purseShareCap = Math.round(
+      Math.max(player.basePriceLakhs, team.purseLakhs * maxSharePct)
+    );
+
+    // Deterministic team valuation variance around real market value
     const hash =
-      (teamId.charCodeAt(0) * 31 + player.id.charCodeAt(1) * 17 + player.id.charCodeAt(2) * 13) %
+      (teamId.charCodeAt(0) * 37 +
+        teamId.charCodeAt(teamId.length - 1) * 19 +
+        player.id.charCodeAt(1) * 17 +
+        player.id.charCodeAt(2) * 13) %
       100;
-    const personality = 0.86 + (hash / 100) * 0.28;
+    const appetite = 0.72 + Math.pow(hash / 100, 1.35) * 0.36;
 
-    const teamCeiling = Math.round(fairMaxLakhs * needBoost * purseFactor * urgencyFactor * personality);
-    if (nextBid <= teamCeiling) {
+    const rawCeiling = Math.round(marketFairLakhs * needBoost * appetite);
+    const teamCeiling = Math.min(rawCeiling, safeMaxSpend, purseShareCap);
+    const finalCeiling = Math.min(teamCeiling, 2350);
+
+    if (nextBid <= finalCeiling) {
       candidates.push({
         teamId,
-        score: teamCeiling - nextBid + (hash % 40),
+        ceiling: finalCeiling,
+        score: finalCeiling - nextBid + (hash % 35),
       });
     }
   }
 
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => b.score - a.score);
-  return { teamId: candidates[0].teamId, bidLakhs: nextBid };
+  const chosen = candidates[0];
+
+  // Calm official increment progression (no erratic giant jumps)
+  let bidLakhs = nextBid;
+  if (room.highestBidderTeamId && chosen.ceiling - nextBid >= 500 && nextBid >= 400 && nextBid < 900) {
+    bidLakhs = room.currentBidLakhs + 50;
+  }
+
+  return { teamId: chosen.teamId, bidLakhs };
 }
 
 export function shouldBotUseRtm(
@@ -212,12 +296,16 @@ export function shouldBotUseRtm(
   if (!team.isBot || team.rtmLeft <= 0) return false;
   if (!canTeamBid(team, player, matchedBidLakhs)) return false;
 
-  let threshold = 600;
-  if (player.ratingBase >= 93) threshold = 1900;
-  else if (player.ratingBase >= 90) threshold = 1450;
-  else if (player.ratingBase >= 86) threshold = 950;
+  const counts = getTeamCounts(team);
+  const slotsLeft = Math.max(0, 17 - (counts.total + 1));
+  if (team.purseLakhs - matchedBidLakhs < slotsLeft * 85) return false;
 
-  return matchedBidLakhs <= threshold && team.purseLakhs - matchedBidLakhs >= 800;
+  let threshold = 500;
+  if (player.ratingBase >= 93) threshold = 1650;
+  else if (player.ratingBase >= 90) threshold = 1200;
+  else if (player.ratingBase >= 86) threshold = 800;
+
+  return matchedBidLakhs <= threshold;
 }
 
 /**
@@ -361,15 +449,15 @@ export function evaluateAllSquads(
       Math.max(1, ((avgImpactAll - 74) / 18) * 8.5 + (xi.length === 11 ? 1.5 : 0))
     );
 
-    // Compliance penalties
+    // Compliance penalties (calibrated for Playing XI + Impact Sub across 124-player pool)
     let penalty = 0;
     const complianceNotes: string[] = [];
-    if (counts.total < 15) {
-      penalty += 1.8;
-      complianceNotes.push(`Under 15-player minimum (${counts.total}/18)`);
-    } else if (counts.total < MIN_SQUAD_SIZE) {
-      penalty += 0.5;
-      complianceNotes.push(`Light bench (${counts.total}/18 recommended)`);
+    if (counts.total < 11) {
+      penalty += 2.2;
+      complianceNotes.push(`Incomplete Playing XI (${counts.total}/11 minimum)`);
+    } else if (counts.total < 12) {
+      penalty += 0.6;
+      complianceNotes.push(`Missing Impact Sub depth (${counts.total}/12 recommended)`);
     }
     if (counts.wk === 0) {
       penalty += 1.4;

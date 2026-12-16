@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Music, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { audioEngine, MusicTheme } from '../utils/audioEngine';
 
-export const MusicControlBar: React.FC = () => {
+interface MusicControlBarProps {
+  compactDark?: boolean;
+}
+
+export const MusicControlBar: React.FC<MusicControlBarProps> = ({ compactDark = false }) => {
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.25);
@@ -46,6 +50,63 @@ export const MusicControlBar: React.FC = () => {
     setTheme(t);
     audioEngine.setTheme(t);
   };
+
+  if (compactDark) {
+    return (
+      <div className="inline-flex items-center gap-1 px-2 py-1 bg-[#0E2352] border border-[#2C4B88] rounded-md text-[11px] text-white shrink-0">
+        <button
+          type="button"
+          onClick={togglePlay}
+          className="inline-flex items-center gap-1 font-semibold text-[#F5C451] hover:text-[#FDE68A] cursor-pointer whitespace-nowrap"
+          title={playing ? 'Pause mild background music' : 'Play mild background music'}
+        >
+          {playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+          <span className="hidden lg:inline">{playing ? 'Music On' : 'Music'}</span>
+        </button>
+
+        <select
+          value={theme}
+          onChange={(e) => handleTheme(e.target.value as MusicTheme)}
+          aria-label="Background music mood"
+          className="hidden xl:inline-block bg-transparent text-[11px] font-medium text-[#DBEAFE] focus:outline-none cursor-pointer"
+        >
+          <option value="lounge" className="text-[#0B1D3A]">
+            Lounge
+          </option>
+          <option value="pulse" className="text-[#0B1D3A]">
+            Pulse
+          </option>
+          <option value="broadcast" className="text-[#0B1D3A]">
+            Broadcast
+          </option>
+        </select>
+
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+          className="p-0.5 text-[#CBD5E1] hover:text-white cursor-pointer"
+        >
+          {muted || volume === 0 ? (
+            <VolumeX className="w-3 h-3 text-[#FCA5A5]" />
+          ) : (
+            <Volume2 className="w-3 h-3" />
+          )}
+        </button>
+
+        <input
+          type="range"
+          min={0}
+          max={0.6}
+          step={0.05}
+          value={muted ? 0 : volume}
+          onChange={(e) => handleVolume(Number(e.target.value))}
+          aria-label="Music volume"
+          className="w-12 accent-[#F5C451] cursor-pointer hidden xl:block"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-white border border-[#DCE5F4] rounded-lg text-xs text-[#0B1D3A]">

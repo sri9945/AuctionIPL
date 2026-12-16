@@ -30,7 +30,7 @@ export const PlayerInfoModal: React.FC<PlayerInfoModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B1D3A]/50 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#0B1D3A]/65 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="player-record-title"

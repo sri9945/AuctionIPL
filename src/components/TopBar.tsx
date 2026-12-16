@@ -1,6 +1,7 @@
 import React from 'react';
 import { User } from 'firebase/auth';
 import { Gavel, LogIn, LogOut } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type ActiveTab = 'floor' | 'squads' | 'pool' | 'ratings';
 
@@ -9,6 +10,7 @@ interface TopBarProps {
   activeTab: ActiveTab;
   inRoom: boolean;
   isCompleted: boolean;
+  firebaseReady: boolean;
   onSelectTab: (tab: ActiveTab) => void;
   onGoHome: () => void;
   onSignIn: () => void;
@@ -20,6 +22,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   inRoom,
   isCompleted,
+  firebaseReady,
   onSelectTab,
   onGoHome,
   onSignIn,
@@ -33,24 +36,24 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#DCE5F4]">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+    <header className="sticky top-0 z-30 bg-[#072152] text-white border-b border-[#D4AF37]/35 shadow-xs">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-12 md:h-14 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={onGoHome}
-          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0B3B8C] rounded-md"
+          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5C451] rounded-md"
         >
-          <span className="w-8 h-8 rounded-lg bg-[#0B3B8C] text-[#F5C451] flex items-center justify-center shrink-0">
+          <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#D4AF37] text-[#072152] flex items-center justify-center shrink-0">
             <Gavel className="w-4 h-4" />
           </span>
-          <span className="font-display text-lg font-bold tracking-tight text-[#0B1D3A]">
+          <span className="font-display text-sm sm:text-base font-bold tracking-tight text-white">
             IPL Mega Auction
           </span>
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+        <nav className="hidden sm:flex items-center gap-4 md:gap-6 text-xs md:text-sm font-medium">
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -61,8 +64,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onClick={() => onSelectTab(item.id)}
                 className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   isActive
-                    ? 'border-[#C89B3C] text-[#0B3B8C] font-semibold'
-                    : 'border-transparent text-[#475569] hover:text-[#0B1D3A]'
+                    ? 'border-[#F5C451] text-[#F5C451] font-semibold'
+                    : 'border-transparent text-[#CBD5E1] hover:text-white'
                 }`}
               >
                 {item.label}
@@ -71,14 +74,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           })}
         </nav>
 
-        {/* Zone 3: Primary Account Action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: PWA Install + Account Action */}
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <PWAInstallButton />
+
           {user ? (
             <button
               type="button"
               onClick={onSignOut}
               title={`Signed in as ${user.displayName || 'Manager'} — Click to sign out`}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#0B1D3A] bg-[#EEF4FF] border border-[#CBD8EE] rounded-lg hover:bg-[#E2ECFC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-white bg-white/10 border border-white/20 rounded-lg hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {user.photoURL ? (
                 <img
@@ -88,23 +93,26 @@ export const TopBar: React.FC<TopBarProps> = ({
                   className="w-5 h-5 rounded-full object-cover"
                 />
               ) : (
-                <span className="w-5 h-5 rounded-full bg-[#0B3B8C] text-white text-[10px] flex items-center justify-center">
+                <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-[#072152] text-[10px] font-bold flex items-center justify-center">
                   {(user.displayName || 'M')[0]}
                 </span>
               )}
-              <span className="max-w-[120px] truncate">{user.displayName || 'Manager'}</span>
-              <LogOut className="w-3.5 h-3.5 text-[#475569]" />
+              <span className="max-w-[96px] sm:max-w-[120px] truncate">
+                {user.displayName || 'Manager'}
+              </span>
+              <LogOut className="w-3.5 h-3.5 text-[#CBD5E1]" />
             </button>
-          ) : (
+          ) : firebaseReady ? (
             <button
               type="button"
               onClick={onSignIn}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B3B8C] rounded-lg hover:bg-[#092F70] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-bold text-[#072152] bg-[#F5C451] rounded-lg hover:bg-[#E8B844] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <LogIn className="w-3.5 h-3.5 text-[#F5C451]" />
-              <span>Google Sign In</span>
+              <LogIn className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Google Sign In</span>
+              <span className="sm:hidden">Sign In</span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     </header>

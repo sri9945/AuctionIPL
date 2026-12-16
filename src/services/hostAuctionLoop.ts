@@ -149,7 +149,7 @@ export function stepHostBotAction(room: AuctionRoomDoc): Partial<AuctionRoomDoc>
     const bid = pickBotBid(room, player);
     if (!bid) return null;
 
-    const extendMs = Math.max(6000, room.timerSeconds * 1000);
+    const extendMs = room.auctionStyle === 'accelerated' ? 7500 : 12000;
     return {
       currentBidLakhs: bid.bidLakhs,
       highestBidderTeamId: bid.teamId,
@@ -173,7 +173,9 @@ export function stepHostBotAction(room: AuctionRoomDoc): Partial<AuctionRoomDoc>
 
 export function finishAndAutoFillRoom(room: AuctionRoomDoc): Partial<AuctionRoomDoc> {
   const queue = buildAuctionQueue(room.setupMode, room.queueSeed);
-  const remaining = queue.slice(room.queueIndex);
+  const unsoldSet = new Set(room.unsoldIds || []);
+  const unsoldPlayers = queue.filter((p) => unsoldSet.has(p.id));
+  const remaining = [...queue.slice(room.queueIndex), ...unsoldPlayers];
   const completedTeams = autoCompleteRemainingAuction(room.teams, remaining);
 
   return {

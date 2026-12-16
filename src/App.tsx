@@ -9,12 +9,14 @@ import {
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { auth, db, googleProvider } from './firebase';
+import { auth, db, firebaseAvailable, googleProvider } from './firebase';
 import { PLAYER_BY_ID } from './data/players2025';
 import { TEAM_IDS } from './data/teams';
 import { FinalRatingsView } from './components/FinalRatingsView';
 import { LandingHome } from './components/LandingHome';
+import { LandscapeGate } from './components/LandscapeGate';
 import { LiveAuctionArena } from './components/LiveAuctionArena';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerInfoModal } from './components/PlayerInfoModal';
 import { PlayerPoolExplorer } from './components/PlayerPoolExplorer';
 import { RoomLobby } from './components/RoomLobby';
@@ -63,7 +65,7 @@ import { handleFirestoreError, OperationType } from './utils/firestoreErrors';
 const LOCAL_SOLO_KEY = 'ipl_mega_auction_local_solo_v1';
 
 export default function App() {
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(!firebaseAvailable);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
 
@@ -73,6 +75,7 @@ export default function App() {
   const [participants, setParticipants] = useState<RoomParticipantDoc[]>([]);
 
   const [localSoloRoom, setLocalSoloRoom] = useState<AuctionRoomDoc | null>(null);
+  const [activeLocalTeamId, setActiveLocalTeamId] = useState<TeamId | ''>('');
   const [hasLocalSoloSave, setHasLocalSoloSave] = useState(false);
 
   const [busy, setBusy] = useState(false);
@@ -93,19 +96,30 @@ export default function App() {
   const isLocalMode = Boolean(localSoloRoom && !firestoreRoom);
   const myUid = user?.uid || 'local-player';
 
+  const localHumanTeams: TeamId[] = useMemo(() => {
+    if (!isLocalMode || !localSoloRoom) return [];
+    return TEAM_IDS.filter((tid) => !localSoloRoom.teams[tid]?.isBot);
+  }, [isLocalMode, localSoloRoom]);
+
   const myTeamId: TeamId | '' = useMemo(() => {
     if (!activeRoom) return '';
+    if (isLocalMode) {
+      if (activeLocalTeamId && !activeRoom.teams[activeLocalTeamId]?.isBot) {
+        return activeLocalTeamId;
+      }
+      return localHumanTeams[0] || '';
+    }
     for (const tid of TEAM_IDS) {
       if (activeRoom.teams[tid]?.ownerUid === myUid && !activeRoom.teams[tid]?.isBot) {
         return tid;
       }
     }
     return '';
-  }, [activeRoom, myUid]);
+  }, [activeRoom, isLocalMode, activeLocalTeamId, localHumanTeams, myUid]);
 
   const isHost = Boolean(activeRoom && (isLocalMode || activeRoom.hostUid === myUid));
 
-  // Check localStorage solo save & ?room= URL param on mount
+  // Check localStorage solo/pass-play save & ?room= URL param on mount
   useEffect(() => {
     try {
       const saved = localStorage.getItem(LOCAL_SOLO_KEY);
@@ -126,8 +140,12 @@ export default function App() {
     }
   }, []);
 
-  // Auth State Subscription
+  // Auth State Subscription (guarded when Firebase is unavailable)
   useEffect(() => {
+    if (!firebaseAvailable || !auth) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
@@ -159,7 +177,7 @@ export default function App() {
 
   // Live Firestore Room Listener
   useEffect(() => {
-    if (!authReady || !user || !activeRoomCode) {
+    if (!firebaseAvailable || !db || !authReady || !user || !activeRoomCode) {
       setFirestoreRoom(null);
       return;
     }
@@ -250,7 +268,7 @@ export default function App() {
     return () => clearInterval(interval);
   }, [user, firestoreRoom, participants, myTeamId]);
 
-  // Persist Local Solo Room to localStorage
+  // Persist Local Solo / Pass & Play Room to localStorage
   useEffect(() => {
     if (!localSoloRoom) return;
     try {
@@ -319,7 +337,7 @@ export default function App() {
     }
 
     if (activeRoom.phase === 'bidding') {
-      const botDelay = activeRoom.auctionStyle === 'accelerated' ? 520 : 850;
+      const botDelay = activeRoom.auctionStyle === 'accelerated' ? 1350 : 2250;
       const botTick = window.setTimeout(() => {
         const botPatch = stepHostBotAction(activeRoom);
         if (botPatch) {
@@ -344,13 +362,26 @@ export default function App() {
   // --- Handlers ---
   const handleSignIn = async () => {
     setErrorMsg('');
+    if (!firebaseAvailable || !auth) {
+      setErrorMsg(
+        'Online rooms are unavailable in this static session. Use "vs PC (AI)" or "Pass & Play" to play immediately.'
+      );
+      return;
+    }
     setBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Could not complete Google Sign-In.'
-      );
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain' || code === 'auth/operation-not-supported-in-this-environment') {
+        setErrorMsg(
+          'Google Sign-In is not enabled on this domain yet. You can play right away with "vs PC (AI)" or "Pass & Play" friends mode with zero sign-in.'
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Could not complete Google Sign-In.'
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -365,7 +396,9 @@ export default function App() {
         uid: user.uid,
       }).catch(() => {});
     }
-    await signOut(auth);
+    if (auth) {
+      await signOut(auth);
+    }
     setActiveRoomCode('');
     setFirestoreRoom(null);
     setActiveTab('floor');
@@ -381,7 +414,7 @@ export default function App() {
     setupMode: SetupMode;
   }) => {
     setErrorMsg('');
-    if (user) {
+    if (user && firebaseAvailable && db) {
       setBusy(true);
       try {
         const code = await createMultiplayerRoom({
@@ -391,7 +424,6 @@ export default function App() {
           setupMode,
           chosenTeamId: teamId,
         });
-        // Start immediately for solo
         const queueSeed = Math.floor(Math.random() * 899999) + 100000;
         const queue = buildAuctionQueue(setupMode, queueSeed);
         const first = queue[0];
@@ -460,7 +492,70 @@ export default function App() {
     };
 
     setLocalSoloRoom(soloDoc);
+    setActiveLocalTeamId(teamId);
     setActiveRoomCode('');
+    setActiveTab('floor');
+  };
+
+  const handleStartPassAndPlay = ({
+    teamIds,
+    teamOwners,
+    auctionStyle,
+    setupMode,
+  }: {
+    teamIds: TeamId[];
+    teamOwners: Partial<Record<TeamId, string>>;
+    auctionStyle: AuctionStyle;
+    setupMode: SetupMode;
+  }) => {
+    setErrorMsg('');
+    const queueSeed = Math.floor(Math.random() * 899999) + 100000;
+    const queue = buildAuctionQueue(setupMode, queueSeed);
+    const first = queue[0];
+    const timerSeconds = auctionStyle === 'accelerated' ? 9 : 16;
+    const teams = createInitialTeams(setupMode);
+
+    teamIds.forEach((tid, idx) => {
+      teams[tid] = {
+        ...teams[tid],
+        ownerUid: 'local-player',
+        ownerName: teamOwners[tid] || `Friend ${idx + 1}`,
+        isBot: false,
+      };
+    });
+
+    const passDoc: AuctionRoomDoc = {
+      roomCode: 'PASSNV',
+      createdByUid: 'local-player',
+      hostUid: 'local-player',
+      mode: 'multiplayer',
+      auctionStyle,
+      setupMode,
+      status: 'live',
+      phase: 'bidding',
+      timerSeconds,
+      timerEndsAtMs: Date.now() + timerSeconds * 1000,
+      queueSeed,
+      queueIndex: 0,
+      currentPlayerId: first.id,
+      currentSetCode: first.setCode,
+      currentBidLakhs: first.basePriceLakhs,
+      highestBidderTeamId: '',
+      highestBidderUid: '',
+      bidSeq: 0,
+      rtmCandidateTeamId: '',
+      rtmOriginalBidLakhs: 0,
+      rtmMatched: false,
+      acceleratedUnlocked: auctionStyle === 'accelerated',
+      passedTeamIds: [],
+      unsoldIds: [],
+      teams,
+    };
+
+    setFirestoreRoom(null);
+    setActiveRoomCode('');
+    setLocalSoloRoom(passDoc);
+    setActiveLocalTeamId(teamIds[0]);
     setActiveTab('floor');
   };
 
@@ -469,14 +564,16 @@ export default function App() {
       const saved = localStorage.getItem(LOCAL_SOLO_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as AuctionRoomDoc;
+        const firstHuman = TEAM_IDS.find((tid) => !parsed.teams[tid]?.isBot) || '';
         setLocalSoloRoom({
           ...parsed,
           timerEndsAtMs: Date.now() + parsed.timerSeconds * 1000,
         });
+        setActiveLocalTeamId(firstHuman);
         setActiveTab(parsed.status === 'completed' ? 'ratings' : 'floor');
       }
     } catch {
-      setErrorMsg('Saved solo session could not be restored.');
+      setErrorMsg('Saved local session could not be restored.');
     }
   };
 
@@ -731,6 +828,7 @@ export default function App() {
   const handleLeaveRoom = async () => {
     if (isLocalMode) {
       setLocalSoloRoom(null);
+      setActiveLocalTeamId('');
       setActiveTab('floor');
       return;
     }
@@ -756,6 +854,7 @@ export default function App() {
       localStorage.removeItem(LOCAL_SOLO_KEY);
       setHasLocalSoloSave(false);
       setLocalSoloRoom(null);
+      setActiveLocalTeamId('');
     } else {
       setActiveRoomCode('');
       setFirestoreRoom(null);
@@ -763,22 +862,36 @@ export default function App() {
     setActiveTab('floor');
   };
 
-  return (
-    <div className="min-h-screen bg-[#F6F8FC] text-[#0B1D3A] flex flex-col">
-      <TopBar
-        user={user}
-        activeTab={activeTab}
-        inRoom={Boolean(activeRoom)}
-        isCompleted={Boolean(activeRoom?.status === 'completed')}
-        onSelectTab={setActiveTab}
-        onGoHome={() => setActiveTab('floor')}
-        onSignIn={handleSignIn}
-        onSignOut={handleSignOut}
-      />
+  const isLive3DFloor = Boolean(
+    activeRoom && activeRoom.status === 'live' && activeTab === 'floor'
+  );
 
-      {/* Compact Mobile Navigation Strip */}
-      {(activeRoom || activeTab === 'pool') && (
-        <div className="md:hidden bg-white border-b border-[#DCE5F4] px-4 py-2 flex items-center gap-2 overflow-x-auto">
+  return (
+    <div
+      className={`bg-[#F6F8FC] text-[#0B1D3A] flex flex-col ${
+        isLive3DFloor ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+      }`}
+    >
+      <OfflineIndicator />
+      <LandscapeGate />
+
+      {!isLive3DFloor && (
+        <TopBar
+          user={user}
+          activeTab={activeTab}
+          inRoom={Boolean(activeRoom)}
+          isCompleted={Boolean(activeRoom?.status === 'completed')}
+          firebaseReady={firebaseAvailable}
+          onSelectTab={setActiveTab}
+          onGoHome={() => setActiveTab('floor')}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+        />
+      )}
+
+      {/* Compact Narrow Navigation Strip (only under 640px when not on full-screen 3D floor) */}
+      {!isLive3DFloor && (activeRoom || activeTab === 'pool') && (
+        <div className="sm:hidden bg-white border-b border-[#DCE5F4] px-3 py-1.5 flex items-center gap-2 overflow-x-auto shrink-0">
           {[
             { id: 'floor' as ActiveTab, label: 'Floor', enabled: true },
             { id: 'squads' as ActiveTab, label: 'Squads', enabled: Boolean(activeRoom) },
@@ -806,7 +919,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1">
+      <div className={isLive3DFloor ? 'flex-1 min-h-0 overflow-hidden' : 'flex-1'}>
         {activeTab === 'pool' ? (
           <PlayerPoolExplorer
             room={activeRoom}
@@ -815,7 +928,7 @@ export default function App() {
             }
           />
         ) : activeTab === 'squads' && activeRoom ? (
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-6">
             <SquadDeckColumns
               room={activeRoom}
               myTeamId={myTeamId}
@@ -861,8 +974,10 @@ export default function App() {
               participants={participants}
               myUid={myUid}
               myTeamId={myTeamId}
+              localHumanTeams={localHumanTeams}
               isHost={isHost}
               busy={busy}
+              onSelectLocalTeam={setActiveLocalTeamId}
               onPlaceBid={handlePlaceBid}
               onPassLot={handlePassLot}
               onRtmDecision={handleRtmDecision}
@@ -870,6 +985,7 @@ export default function App() {
               onToggleStyle={handleToggleStyle}
               onSkipToEndAndRate={handleSkipToEndAndRate}
               onClaimTeam={handleClaimTeam}
+              onOpenPool={() => setActiveTab('pool')}
               onLeaveRoom={handleLeaveRoom}
               onInspectPlayer={(player, teamId, priceLakhs) =>
                 setInspected({ player, teamId, priceLakhs })
@@ -885,6 +1001,7 @@ export default function App() {
             errorMsg={errorMsg}
             onSignIn={handleSignIn}
             onStartSolo={handleStartSolo}
+            onStartPassAndPlay={handleStartPassAndPlay}
             onResumeLocalSolo={handleResumeLocalSolo}
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
@@ -893,12 +1010,14 @@ export default function App() {
         )}
       </div>
 
-      <footer className="border-t border-[#DCE5F4] bg-white py-4 px-4 sm:px-6 text-xs text-[#64748B]">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          <span>IPL Mega Auction Arena · 2025 Player Edition</span>
-          <span>10 Franchises · Role-Sorted Sets · Automated 1–10 Squad Rating</span>
-        </div>
-      </footer>
+      {!isLive3DFloor && (
+        <footer className="border-t border-[#DCE5F4] bg-white py-4 px-4 sm:px-6 text-xs text-[#64748B]">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span>IPL Mega Auction Arena · 2025 Player Edition</span>
+            <span>10 Franchises · Role-Sorted Sets · Automated 1–10 Squad Rating</span>
+          </div>
+        </footer>
+      )}
 
       <PlayerInfoModal
         player={inspected?.player || null}
