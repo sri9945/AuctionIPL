@@ -1,0 +1,6 @@
+{
+  "name": "IPL Mega Auction Arena",
+  "description": "Multiplayer and AI IPL 2025 Mega Auction game with room codes, Google Sign-In reconnection, host migration, live RTM cards, squad deck views, and automated 1-10 squad ratings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

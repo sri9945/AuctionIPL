@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's profile and active room reconnection pointer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name from Google Sign-In",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL",
+          "maxLength": 512
+        },
+        "activeRoomCode": {
+          "type": "string",
+          "description": "Current or last active 6-character room code for reconnection",
+          "maxLength": 6
+        },
+        "activeTeamId": {
+          "type": "string",
+          "description": "Franchise abbreviation last controlled by the user",
+          "maxLength": 8
+        },
+        "roomsPlayed": {
+          "type": "integer",
+          "description": "Total completed auctions"
+        },
+        "bestSquadRating": {
+          "type": "number",
+          "description": "Highest achieved squad rating out of 10"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "roomsPlayed", "bestSquadRating", "createdAt", "updatedAt"]
+    },
+    "AuctionRoom": {
+      "title": "AuctionRoom",
+      "description": "Compact multiplayer IPL auction room state synced in real time using native Firestore maps and bounded lists.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["solo", "multiplayer"]
+        },
+        "auctionStyle": {
+          "type": "string",
+          "enum": ["standard", "accelerated"]
+        },
+        "setupMode": {
+          "type": "string",
+          "enum": ["retention_rtm", "fresh"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["lobby", "live", "completed"]
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["waiting", "bidding", "rtm_pending", "sold_banner", "unsold_banner", "paused"]
+        },
+        "timerSeconds": {
+          "type": "integer"
+        },
+        "timerEndsAtMs": {
+          "type": "number"
+        },
+        "queueSeed": {
+          "type": "integer"
+        },
+        "queueIndex": {
+          "type": "integer"
+        },
+        "currentPlayerId": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "currentSetCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "currentBidLakhs": {
+          "type": "integer"
+        },
+        "highestBidderTeamId": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "highestBidderUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "bidSeq": {
+          "type": "integer"
+        },
+        "rtmCandidateTeamId": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "rtmOriginalBidLakhs": {
+          "type": "integer"
+        },
+        "rtmMatched": {
+          "type": "boolean"
+        },
+        "acceleratedUnlocked": {
+          "type": "boolean"
+        },
+        "passedTeamIds": {
+          "type": "array",
+          "description": "Bounded list (<= 10) of team codes passing current lot"
+        },
+        "unsoldIds": {
+          "type": "array",
+          "description": "Bounded list (<= 200) of unsold player IDs"
+        },
+        "teams": {
+          "type": "object",
+          "description": "Native map keyed by the 10 IPL franchise codes (CSK, MI, RCB, KKR, SRH, RR, DC, PBKS, GT, LSG)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomCode",
+        "createdByUid",
+        "hostUid",
+        "mode",
+        "auctionStyle",
+        "setupMode",
+        "status",
+        "phase",
+        "timerSeconds",
+        "timerEndsAtMs",
+        "queueSeed",
+        "queueIndex",
+        "currentPlayerId",
+        "currentSetCode",
+        "currentBidLakhs",
+        "highestBidderTeamId",
+        "highestBidderUid",
+        "bidSeq",
+        "rtmCandidateTeamId",
+        "rtmOriginalBidLakhs",
+        "rtmMatched",
+        "acceleratedUnlocked",
+        "passedTeamIds",
+        "unsoldIds",
+        "teams",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomParticipant": {
+      "title": "RoomParticipant",
+      "description": "Attendee presence, join order, and team ownership inside an auction room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "joinedAtMs": {
+          "type": "number"
+        },
+        "lastSeenMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "roomCode",
+        "displayName",
+        "teamId",
+        "isOnline",
+        "joinedAtMs",
+        "lastSeenMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only user profile and active room reconnection state."
+    },
+    "/rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/AuctionRoom"
+      },
+      "description": "Multiplayer IPL auction room document keyed by 6-char room code."
+    },
+    "/rooms/{roomCode}/participants/{participantId}": {
+      "schema": {
+        "$ref": "#/entities/RoomParticipant"
+      },
+      "description": "Human attendees in a room, supporting reconnection, bot fallback, and host migration."
+    }
+  }
+}
