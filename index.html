@@ -30,7 +30,61 @@
     />
   </head>
   <body class="bg-[#F6F8FC] text-[#0B1D3A] antialiased selection:bg-[#1E40AF]/15 selection:text-[#0B3B8C]">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#071739;color:#fff;font-family:system-ui,-apple-system,sans-serif;padding:24px;text-align:center;">
+        <div style="max-width:420px;">
+          <p style="font-size:12px;letter-spacing:0.14em;color:#F5C451;font-weight:700;text-transform:uppercase;margin:0 0 8px;">Tata IPL 2025</p>
+          <h1 style="font-size:24px;font-weight:800;margin:0 0 8px;">Loading Auction Arena...</h1>
+          <p id="boot-status" style="font-size:14px;color:#CBD5E1;margin:0;">Preparing 3D hall and live franchise squads.</p>
+          <div id="boot-recovery" style="display:none;margin-top:20px;">
+            <p id="boot-error-text" style="font-size:13px;color:#FCA5A5;margin:0 0 14px;"></p>
+            <button type="button" onclick="window.__clearAuctionCacheAndReload()" style="background:#D4AF37;color:#061534;border:none;border-radius:8px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer;">Clear Cache &amp; Reload</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      window.__APP_MOUNTED__ = false;
+      window.__clearAuctionCacheAndReload = function () {
+        var finish = function () { window.location.reload(); };
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (r) { return r.unregister(); }));
+          }).then(function () {
+            if ('caches' in window) {
+              return caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              });
+            }
+          }).then(finish, finish);
+        } else {
+          finish();
+        }
+      };
+      var showBootError = function (msg) {
+        if (window.__APP_MOUNTED__) return;
+        var box = document.getElementById('boot-recovery');
+        var txt = document.getElementById('boot-error-text');
+        if (box && txt) {
+          txt.textContent = msg || 'The application could not initialize. Clear cached data to reload the latest build.';
+          box.style.display = 'block';
+        }
+      };
+      window.addEventListener('error', function (e) {
+        if (!window.__APP_MOUNTED__ && e && e.message) showBootError(e.message);
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        if (!window.__APP_MOUNTED__) {
+          var reason = e && e.reason ? (e.reason.message || String(e.reason)) : '';
+          showBootError(reason);
+        }
+      });
+      setTimeout(function () {
+        if (!window.__APP_MOUNTED__) {
+          showBootError('Loading is taking longer than expected. Your browser may have an old cached bundle or uncompiled script.');
+        }
+      }, 9000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

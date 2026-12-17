@@ -11,7 +11,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, firebaseAvailable, googleProvider } from './firebase';
 import { PLAYER_BY_ID } from './data/players2025';
-import { TEAM_IDS } from './data/teams';
+import { FRANCHISES, TEAM_IDS } from './data/teams';
 import { FinalRatingsView } from './components/FinalRatingsView';
 import { LandingHome } from './components/LandingHome';
 import { LandscapeGate } from './components/LandscapeGate';
@@ -216,7 +216,7 @@ export default function App() {
     };
   }, [authReady, user, activeRoomCode]);
 
-  // Sound FX Feedback on Bid / Sold / Unsold transitions
+  // Sound FX + Spoken Auctioneer Callouts on Bid / Sold / Unsold transitions
   useEffect(() => {
     if (!activeRoom) return;
     if (
@@ -226,12 +226,22 @@ export default function App() {
       activeRoom.highestBidderTeamId
     ) {
       audioEngine.playBidChime();
+      const leadF = FRANCHISES[activeRoom.highestBidderTeamId as TeamId];
+      audioEngine.announceBid(activeRoom.currentBidLakhs, leadF?.shortName);
     }
     prevBidSeqRef.current = activeRoom.bidSeq;
 
     if (prevPhaseRef.current !== activeRoom.phase) {
-      if (activeRoom.phase === 'sold_banner') audioEngine.playGavelSold();
-      else if (activeRoom.phase === 'unsold_banner') audioEngine.playUnsoldTone();
+      if (activeRoom.phase === 'sold_banner') {
+        audioEngine.playGavelSold();
+        const leadF = activeRoom.highestBidderTeamId
+          ? FRANCHISES[activeRoom.highestBidderTeamId as TeamId]
+          : null;
+        audioEngine.announceHammer(true, leadF?.name, activeRoom.currentBidLakhs);
+      } else if (activeRoom.phase === 'unsold_banner') {
+        audioEngine.playUnsoldTone();
+        audioEngine.announceHammer(false);
+      }
     }
     prevPhaseRef.current = activeRoom.phase;
   }, [activeRoom]);

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Bot,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -8,12 +7,11 @@ import {
   FastForward,
   Gavel,
   Info,
-  Layers,
+  LayoutGrid,
   LogOut,
   Pause,
   Play,
   SkipForward,
-  User,
   Users,
   X,
   Zap,
@@ -35,11 +33,11 @@ import {
   getTeamCounts,
 } from '../utils/auctionEngine';
 import { formatCurrency, roleFullLabel } from '../utils/formatters';
+import { AuctionHubModal, HubTab } from './AuctionHubModal';
 import { AuctionResultCard } from './AuctionResultCard';
 import { AuctionRoom3D, CameraPreset } from './AuctionRoom3D';
 import { MusicControlBar } from './MusicControlBar';
 import { PlayerPortrait } from './PlayerPortrait';
-import { SquadDeckColumns } from './SquadDeckColumns';
 
 interface LiveAuctionArenaProps {
   room: AuctionRoomDoc;
@@ -63,10 +61,11 @@ interface LiveAuctionArenaProps {
 }
 
 const CAMERA_OPTIONS: { id: CameraPreset; label: string }[] = [
+  { id: 'broadcast', label: 'TV Auto' },
+  { id: 'table', label: 'Table' },
   { id: 'stage', label: 'Stage' },
   { id: 'wide', label: 'Wide' },
-  { id: 'horseshoe', label: 'Arc' },
-  { id: 'bidder', label: 'Bidder' },
+  { id: 'arc', label: 'Arc' },
 ];
 
 export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
@@ -89,10 +88,11 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
   onInspectPlayer,
 }) => {
   const [remainingMs, setRemainingMs] = useState(0);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('stage');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('broadcast');
   const [presetTriggerSeq, setPresetTriggerSeq] = useState(0);
   const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [squadDrawerOpen, setSquadDrawerOpen] = useState(false);
+  const [hubOpen, setHubOpen] = useState(false);
+  const [hubInitialTab, setHubInitialTab] = useState<HubTab>('players');
   const [inspectedTeamId, setInspectedTeamId] = useState<TeamId | null>(null);
 
   const queue = useMemo(
@@ -167,26 +167,19 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
   const isPassPlay = localHumanTeams.length > 1;
 
   // Authentic Real Cricket 20 Gavel Callout
-  let gavelCallout = 'Open';
-  let gavelCalloutClass = 'bg-[#122E69] text-[#93C5FD] border-[#2C509B]';
+  let gavelCallout = 'OPEN';
   if (room.phase === 'paused') {
-    gavelCallout = 'Paused';
-    gavelCalloutClass = 'bg-[#1E293B] text-[#CBD5E1] border-[#475569]';
+    gavelCallout = 'PAUSED';
   } else if (room.phase === 'rtm_pending') {
-    gavelCallout = 'RTM Card';
-    gavelCalloutClass = 'bg-[#452806] text-[#FCD34D] border-[#B45309]';
+    gavelCallout = 'RTM CARD';
   } else if (room.phase === 'sold_banner') {
-    gavelCallout = 'Sold!';
-    gavelCalloutClass = 'bg-[#064E3B] text-[#6EE7B7] border-[#059669]';
+    gavelCallout = 'SOLD!';
   } else if (room.phase === 'unsold_banner') {
-    gavelCallout = 'Unsold';
-    gavelCalloutClass = 'bg-[#7F1D1D] text-[#FCA5A5] border-[#DC2626]';
+    gavelCallout = 'UNSOLD';
   } else if (room.highestBidderTeamId && remainingMs > 0 && remainingMs <= 2200) {
-    gavelCallout = 'Twice…';
-    gavelCalloutClass = 'bg-[#7F1D1D] text-[#FECACA] border-[#DC2626]';
+    gavelCallout = 'TWICE…';
   } else if (room.highestBidderTeamId && remainingMs > 0 && remainingMs <= 4500) {
-    gavelCallout = 'Once…';
-    gavelCalloutClass = 'bg-[#452806] text-[#FDE68A] border-[#B45309]';
+    gavelCallout = 'ONCE…';
   }
 
   const handle3DDeskClick = (tid: TeamId) => {
@@ -200,6 +193,11 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
     setInspectedTeamId(null);
     setCameraPreset(preset);
     setPresetTriggerSeq((s) => s + 1);
+  };
+
+  const openHubTab = (tab: HubTab) => {
+    setHubInitialTab(tab);
+    setHubOpen(true);
   };
 
   const inspectedTeamState = inspectedTeamId ? room.teams[inspectedTeamId] : null;
@@ -221,8 +219,9 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
         onSelectTeamDesk={handle3DDeskClick}
       />
 
-      {/* SINGLE SLIM TOP BROADCAST STRIP (40px height, leaves 3D hall dominant) */}
+      {/* SLIM TOP BROADCAST CONTROLS BAR (leaves center 3D table/stage completely open) */}
       <header className="pointer-events-none absolute top-1.5 inset-x-2 z-20 flex items-center justify-between gap-2">
+        {/* Top Left: Quiet Match Badge */}
         <div className="pointer-events-auto flex items-center gap-1.5 bg-[#061534]/90 border border-[#D4AF37]/40 rounded-lg px-2 py-1 text-[11px] text-white shadow-md min-w-0">
           <span className="font-mono-num font-bold bg-[#D4AF37] text-[#061534] px-1.5 py-0.5 rounded shrink-0">
             {isPassPlay
@@ -234,7 +233,7 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
           <span className="font-mono-num font-semibold text-[#E2E8F0] shrink-0">
             Lot {room.queueIndex + 1}/{queue.length}
           </span>
-          <span className="hidden md:inline font-bold text-[#F5C451] truncate max-w-[175px]">
+          <span className="hidden md:inline font-bold text-[#F5C451] truncate max-w-[165px]">
             · {setMeta?.title || currentPlayer.setCode}
           </span>
           {hostParticipant && (
@@ -245,17 +244,27 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
           )}
         </div>
 
+        {/* Top Right: Camera Director + Audio + Pool + Pause + Rate All + Leave */}
         <div className="pointer-events-auto flex items-center gap-1 bg-[#061534]/90 border border-[#D4AF37]/40 rounded-lg px-1.5 py-0.5 shadow-md shrink-0">
           <MusicControlBar compactDark />
 
-          <button
-            type="button"
-            onClick={() => setSquadDrawerOpen(true)}
-            className="inline-flex items-center gap-1 px-2 py-1 bg-[#122D65] border border-[#3B64B0] text-white text-[11px] font-semibold rounded-md hover:bg-[#1A3B82] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Layers className="w-3 h-3 text-[#F5C451]" />
-            <span>Squads</span>
-          </button>
+          <div className="hidden lg:flex items-center gap-0.5 bg-[#0C214F] border border-[#24447E] rounded-md px-1 py-0.5 shrink-0">
+            <Camera className="w-3 h-3 text-[#93C5FD] mx-0.5" />
+            {CAMERA_OPTIONS.map((cam) => (
+              <button
+                key={cam.id}
+                type="button"
+                onClick={() => handlePickCamera(cam.id)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  cameraPreset === cam.id
+                    ? 'bg-[#D4AF37] text-[#061534]'
+                    : 'text-[#CBD5E1] hover:bg-[#173573]'
+                }`}
+              >
+                {cam.label}
+              </button>
+            ))}
+          </div>
 
           <button
             type="button"
@@ -289,12 +298,12 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                 {room.phase === 'paused' ? (
                   <>
                     <Play className="w-3 h-3 text-[#4ADE80]" />
-                    <span className="hidden md:inline">Resume</span>
+                    <span className="hidden lg:inline">Resume</span>
                   </>
                 ) : (
                   <>
                     <Pause className="w-3 h-3 text-[#FBBF24]" />
-                    <span className="hidden md:inline">Pause</span>
+                    <span className="hidden lg:inline">Pause</span>
                   </>
                 )}
               </button>
@@ -322,48 +331,6 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
           </button>
         </div>
       </header>
-
-      {/* COMPACT CORNER PLAYER BUG (small dark-navy broadcast pill — never hides the 3D dais) */}
-      <aside
-        data-testid="player-corner-bug"
-        className="pointer-events-auto absolute top-11 left-2 z-20 w-[224px] sm:w-[248px] bg-[#061534]/88 border border-[#D4AF37]/40 rounded-xl shadow-lg px-2 py-1.5 text-white"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <PlayerPortrait
-            player={currentPlayer}
-            teamId={(room.highestBidderTeamId as TeamId) || currentPlayer.prevTeam}
-            size="sm"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1">
-              <h1 className="font-display text-xs sm:text-[13px] font-extrabold text-white truncate">
-                {currentPlayer.name}
-              </h1>
-              <button
-                type="button"
-                onClick={() =>
-                  onInspectPlayer(
-                    currentPlayer,
-                    (room.highestBidderTeamId as TeamId) || undefined
-                  )
-                }
-                aria-label={`View career stats for ${currentPlayer.name}`}
-                title="Career Stats"
-                className="p-0.5 rounded-full bg-[#12316E] text-[#F5C451] hover:bg-[#1B4596] transition-colors cursor-pointer shrink-0"
-              >
-                <Info className="w-3 h-3" />
-              </button>
-            </div>
-            <p className="text-[10px] text-[#CBD5E1] truncate leading-tight">
-              {roleFullLabel(currentPlayer.role)} ·{' '}
-              {currentPlayer.isOverseas ? currentPlayer.country : 'India'}
-            </p>
-            <p className="text-[10px] text-[#93C5FD] font-mono-num leading-tight">
-              Base {formatCurrency(currentPlayer.basePriceLakhs)}
-            </p>
-          </div>
-        </div>
-      </aside>
 
       {/* CLICKED 3D TEAM TABLE INSPECTOR POPOVER */}
       {inspectedTeamId && inspectedTeamState && inspectedFranchise && inspectedCounts && (
@@ -478,81 +445,141 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
         </div>
       )}
 
-      {/* ULTRA-SLEEK SINGLE-ROW LOWER-THIRD BROADCAST DOCK */}
+      {/* RC20-INSPIRED BOTTOM BROADCAST BAR (Purse + Auction Hub + Player Rating + Portrait + Current Bid + Bid By + Emerald BID!) */}
       <div className="pointer-events-none absolute bottom-1.5 inset-x-2 z-20 flex flex-col items-center">
-        <button
-          type="button"
-          onClick={() => setDockCollapsed((v) => !v)}
-          className="pointer-events-auto mb-0.5 inline-flex items-center gap-1 px-2.5 py-0.5 bg-[#061534]/90 border border-[#D4AF37]/35 text-[#E2E8F0] text-[10px] font-semibold rounded-full hover:bg-[#0D2457] transition-colors cursor-pointer"
-        >
-          {dockCollapsed ? (
-            <>
-              <ChevronUp className="w-3 h-3 text-[#F5C451]" />
-              <span>Controls</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-3 h-3 text-[#F5C451]" />
-              <span>Hide</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5 mb-0.5">
+          <button
+            type="button"
+            onClick={() => setDockCollapsed((v) => !v)}
+            className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-0.5 bg-[#061534]/90 border border-[#D4AF37]/35 text-[#E2E8F0] text-[10px] font-semibold rounded-full hover:bg-[#0D2457] transition-colors cursor-pointer"
+          >
+            {dockCollapsed ? (
+              <>
+                <ChevronUp className="w-3 h-3 text-[#F5C451]" />
+                <span>Controls</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-3 h-3 text-[#F5C451]" />
+                <span>Hide</span>
+              </>
+            )}
+          </button>
+
+          {/* Mobile & Tablet (<lg) compact camera cycling */}
+          <button
+            type="button"
+            onClick={() => {
+              const idx = CAMERA_OPTIONS.findIndex((c) => c.id === cameraPreset);
+              handlePickCamera(CAMERA_OPTIONS[(idx + 1) % CAMERA_OPTIONS.length].id);
+            }}
+            className="lg:hidden pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 bg-[#061534]/90 border border-[#2C4B88] text-[#93C5FD] text-[10px] font-bold rounded-full cursor-pointer"
+          >
+            <Camera className="w-2.5 h-2.5" />
+            <span>{CAMERA_OPTIONS.find((c) => c.id === cameraPreset)?.label}</span>
+          </button>
+        </div>
 
         {!dockCollapsed && (
           <div
             data-testid="lower-third-dock"
-            className="pointer-events-auto w-full max-w-6xl bg-[#061534]/90 border border-[#D4AF37]/40 rounded-xl shadow-2xl overflow-hidden text-white"
+            className="pointer-events-auto w-full max-w-[1320px] bg-[#061534]/94 border border-[#D4AF37]/45 rounded-xl shadow-2xl overflow-hidden text-white"
           >
-            {/* Slim Countdown Strip */}
+            {/* Slim Countdown Progress Bar */}
             <div className="h-1 bg-[#0C2150] w-full overflow-hidden">
               <div
                 className={`h-full transition-none ${
-                  progressPct < 28 ? 'bg-[#EF4444]' : 'bg-[#F5C451]'
+                  progressPct < 28 ? 'bg-[#EF4444]' : 'bg-[#10B981]'
                 }`}
                 style={{ width: `${progressPct}%` }}
               />
             </div>
 
-            <div className="px-2 py-1.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
-              {/* Left: Live Bid + Leader + Countdown Clock */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                <div>
+            <div className="px-2 sm:px-3 py-1 sm:py-1.5 flex flex-wrap md:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+              {/* 1. LEFT: WALLET BALANCE + AUCTION HUB + PLAYER QUICK PROFILE */}
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-col gap-1 shrink-0">
+                  {myTeam && myTeamId ? (
+                    <div className="px-2 py-0.5 rounded bg-[#0C2355] border border-[#24447E] text-[10px] font-mono-num whitespace-nowrap">
+                      <span className="text-[#93C5FD] font-semibold">BAL </span>
+                      <span className="font-extrabold text-[#F5C451]">
+                        {formatCurrency(myTeam.purseLakhs)}
+                      </span>
+                      <span className="hidden xl:inline text-[#CBD5E1]">
+                        {' '}
+                        · {myCounts?.total}/{MAX_SQUAD_SIZE}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    data-testid="auction-hub-btn"
+                    onClick={() => openHubTab('players')}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1 bg-[#1D4ED8] hover:bg-[#2563EB] border border-[#60A5FA]/40 text-white text-[10px] sm:text-[11px] font-extrabold tracking-wide rounded-md cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    <LayoutGrid className="w-3 h-3 shrink-0" />
+                    <span>AUCTION HUB</span>
+                  </button>
+                </div>
+
+                {/* Compact Player Rating & Base Box (like RC20 bottom-left player card) */}
+                <div
+                  data-testid="player-corner-bug"
+                  className="flex items-center gap-2 pl-2 border-l border-[#1E3B78] min-w-0 max-w-[235px] sm:max-w-[265px]"
+                >
+                  <PlayerPortrait
+                    player={currentPlayer}
+                    teamId={(room.highestBidderTeamId as TeamId) || currentPlayer.prevTeam}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <h1 className="font-display text-xs sm:text-[13px] font-extrabold text-white truncate">
+                        {currentPlayer.name}
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectPlayer(
+                            currentPlayer,
+                            (room.highestBidderTeamId as TeamId) || undefined
+                          )
+                        }
+                        aria-label={`View career stats for ${currentPlayer.name}`}
+                        title="Career Stats"
+                        className="p-0.5 rounded-full bg-[#12316E] text-[#F5C451] hover:bg-[#1B4596] transition-colors cursor-pointer shrink-0"
+                      >
+                        <Info className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-[#CBD5E1] truncate leading-tight">
+                      {roleFullLabel(currentPlayer.role)} ·{' '}
+                      {currentPlayer.isOverseas ? currentPlayer.country : 'India'}
+                    </p>
+                    <p className="text-[10px] text-[#93C5FD] font-mono-num leading-tight truncate">
+                      Base {formatCurrency(currentPlayer.basePriceLakhs)} ·{' '}
+                      {currentPlayer.stats.runs > 100
+                        ? `Runs ${currentPlayer.stats.runs} (SR ${currentPlayer.stats.strikeRate.toFixed(0)})`
+                        : `Wkts ${currentPlayer.stats.wickets} (Ec ${currentPlayer.stats.economy.toFixed(1)})`}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. CENTER: CURRENT BID + GAVEL STATUS + TIMER + PASS */}
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                <div className="text-center px-2.5 py-0.5 rounded-lg bg-[#0A1F4D] border border-[#24447E]">
                   <p className="text-[9px] uppercase tracking-wider text-[#93C5FD] leading-none">
                     {room.highestBidderTeamId ? 'Current Bid' : 'Base Price'}
                   </p>
-                  <p className="font-mono-num text-xs sm:text-base font-extrabold text-[#F5C451] leading-tight">
+                  <p className="font-mono-num text-sm sm:text-lg font-extrabold text-[#F5C451] leading-tight">
                     {formatCurrency(room.currentBidLakhs)}
                   </p>
                 </div>
 
-                {leadingTeam && leadingState ? (
-                  <div className="flex items-center gap-1 bg-[#0C2355] border border-[#D4AF37]/50 rounded-md px-1.5 py-0.5">
-                    <span
-                      className="w-5 h-5 rounded flex items-center justify-center text-white font-display font-bold text-[9px]"
-                      style={{ backgroundColor: leadingTeam.primaryColor }}
-                    >
-                      {leadingTeam.shortName}
-                    </span>
-                    <span className="hidden sm:inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#E2E8F0] max-w-[56px] truncate">
-                      {leadingState.isBot ? (
-                        <>
-                          <Bot className="w-2.5 h-2.5 shrink-0" />
-                          <span>AI</span>
-                        </>
-                      ) : (
-                        <>
-                          <User className="w-2.5 h-2.5 text-[#F5C451] shrink-0" />
-                          <span className="truncate">{leadingState.ownerName}</span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                ) : null}
-
-                <div className="flex items-center gap-1 pl-1 border-l border-[#1E3B78]">
-                  <span
-                    className={`hidden md:inline-block px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${gavelCalloutClass}`}
-                  >
+                <div className="flex flex-col items-center leading-tight">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#FDE68A]">
                     {gavelCallout}
                   </span>
                   <span
@@ -565,9 +592,39 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                       : '—'}
                   </span>
                 </div>
+
+                {leadingTeam && leadingState ? (
+                  <div className="flex items-center gap-1.5 bg-[#0C2355] border border-[#D4AF37]/50 rounded-lg px-2 py-1">
+                    <span
+                      className="w-6 h-6 rounded flex items-center justify-center text-white font-display font-extrabold text-[10px]"
+                      style={{ backgroundColor: leadingTeam.primaryColor }}
+                    >
+                      {leadingTeam.shortName}
+                    </span>
+                    <div className="hidden sm:block leading-tight">
+                      <p className="text-[9px] uppercase text-[#93C5FD] font-semibold">Bid By</p>
+                      <p className="text-[11px] font-bold text-white truncate max-w-[68px]">
+                        {leadingState.isBot ? leadingTeam.shortName : leadingState.ownerName}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="hidden sm:flex items-center px-2 py-1 rounded-lg bg-[#0A1D47] border border-[#1E3B78] text-[10px] text-[#93C5FD]">
+                    Awaiting Paddle
+                  </div>
+                )}
+
+                {myTeam && (
+                  <div className="hidden xl:flex flex-col items-center px-2 py-0.5 rounded bg-[#0A1D47] border border-[#1E3B78] text-[10px]">
+                    <span className="text-[#93C5FD] text-[9px]">RTM</span>
+                    <span className="font-mono-num font-extrabold text-[#FDE68A]">
+                      {myTeam.rtmLeft}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {/* Center: Active Team Purse + Primary Bid Buttons or RTM */}
+              {/* 3. RIGHT: RTM OR SIGNATURE EMERALD-GREEN BID / PASS CONTROLS */}
               {room.phase === 'rtm_pending' && rtmTeam ? (
                 <div className="flex items-center justify-center gap-2 bg-[#2B1B05] border border-[#B45309] rounded-lg px-2.5 py-1 shrink-0">
                   <span className="text-[11px] font-semibold text-[#FDE68A]">
@@ -578,7 +635,7 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                       <button
                         type="button"
                         onClick={() => onRtmDecision(true)}
-                        className="min-h-[34px] px-3 bg-[#D4AF37] text-[#061534] text-xs font-extrabold rounded-md hover:bg-[#E7C44F] cursor-pointer"
+                        className="min-h-[34px] px-3 bg-[#10B981] text-white text-xs font-extrabold rounded-md hover:bg-[#059669] cursor-pointer"
                       >
                         Use RTM
                       </button>
@@ -595,9 +652,9 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                   )}
                 </div>
               ) : myTeamId && myTeam && myCounts ? (
-                <div className="flex items-center gap-1 sm:gap-1.5 justify-center shrink-0">
-                  {isPassPlay ? (
-                    <div className="flex items-center gap-1 overflow-x-auto max-w-[175px] sm:max-w-[230px]">
+                <div className="flex items-center gap-1 sm:gap-1.5 justify-end shrink-0">
+                  {isPassPlay && (
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-[165px] sm:max-w-[215px]">
                       {localHumanTeams.map((tid) => {
                         const state = room.teams[tid];
                         const selected = tid === myTeamId;
@@ -617,44 +674,23 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                         );
                       })}
                     </div>
-                  ) : (
-                    <div className="hidden xl:flex items-center gap-1.5 bg-[#0B204B] border border-[#1E3B78] rounded-lg px-2 py-1 text-[10px] shrink-0">
-                      <span
-                        className="px-1.5 py-0.5 rounded text-white font-display font-bold text-[9px]"
-                        style={{ backgroundColor: FRANCHISES[myTeamId].primaryColor }}
-                      >
-                        {myTeamId}
-                      </span>
-                      <span className="font-mono-num font-bold text-[#F5C451]">
-                        {formatCurrency(myTeam.purseLakhs)}
-                      </span>
-                      <span className="font-mono-num text-[#93C5FD]">
-                        {myCounts.total}/{MAX_SQUAD_SIZE} · OS {myCounts.overseas}/{MAX_OVERSEAS}
-                      </span>
-                    </div>
                   )}
 
                   <button
                     type="button"
-                    disabled={room.phase !== 'bidding' || !canBidNext || isAlreadyHighest || busy}
-                    onClick={() => onPlaceBid()}
-                    className="min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3.5 bg-[#D4AF37] text-[#061534] font-display text-xs sm:text-sm font-extrabold rounded-lg hover:bg-[#E7C44F] active:scale-[0.99] transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    disabled={room.phase !== 'bidding' || isAlreadyHighest || hasPassed || busy}
+                    onClick={onPassLot}
+                    className="min-h-[36px] sm:min-h-[40px] px-2.5 bg-[#0E224C] border border-[#325191] text-[#CBD5E1] text-[11px] font-bold rounded-lg hover:bg-[#15316B] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
-                    <Gavel className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {room.phase === 'paused'
-                        ? 'Paused'
-                        : isAlreadyHighest
-                        ? `${myTeamId} Highest`
-                        : `Bid ${formatCurrency(nextBidLakhs)} (${myTeamId})`}
-                    </span>
+                    <SkipForward className="w-3 h-3 hidden sm:inline" />
+                    <span>{hasPassed ? 'Passed' : 'Pass'}</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={room.phase !== 'bidding' || !canBid50 || isAlreadyHighest || busy}
                     onClick={() => onPlaceBid(50)}
-                    className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 bg-[#12316E] border border-[#3B64B0] text-white font-mono-num text-[11px] font-bold rounded-lg hover:bg-[#1A4396] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    className="hidden lg:inline-flex items-center justify-center min-h-[36px] sm:min-h-[40px] px-2 bg-[#12316E] border border-[#3B64B0] text-white font-mono-num text-[11px] font-bold rounded-lg hover:bg-[#1A4396] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     +50L
                   </button>
@@ -663,19 +699,26 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                     type="button"
                     disabled={room.phase !== 'bidding' || !canBid100 || isAlreadyHighest || busy}
                     onClick={() => onPlaceBid(100)}
-                    className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 bg-[#12316E] border border-[#3B64B0] text-white font-mono-num text-[11px] font-bold rounded-lg hover:bg-[#1A4396] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    className="hidden lg:inline-flex items-center justify-center min-h-[36px] sm:min-h-[40px] px-2 bg-[#12316E] border border-[#3B64B0] text-white font-mono-num text-[11px] font-bold rounded-lg hover:bg-[#1A4396] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     +1Cr
                   </button>
 
                   <button
                     type="button"
-                    disabled={room.phase !== 'bidding' || isAlreadyHighest || hasPassed || busy}
-                    onClick={onPassLot}
-                    className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 bg-[#0C1D42] border border-[#2C4B88] text-[#CBD5E1] text-[11px] font-semibold rounded-lg hover:bg-[#132B5E] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    data-testid="primary-bid-btn"
+                    disabled={room.phase !== 'bidding' || !canBidNext || isAlreadyHighest || busy}
+                    onClick={() => onPlaceBid()}
+                    className="min-h-[36px] sm:min-h-[40px] px-3 sm:px-5 bg-[#059669] hover:bg-[#10B981] text-white font-display text-xs sm:text-sm font-extrabold rounded-lg border border-[#34D399]/50 active:scale-[0.99] transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 shadow-lg"
                   >
-                    <SkipForward className="w-3 h-3 hidden sm:inline" />
-                    <span>{hasPassed ? 'Passed' : 'Pass'}</span>
+                    <Gavel className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {room.phase === 'paused'
+                        ? 'Paused'
+                        : isAlreadyHighest
+                        ? `${myTeamId} Highest`
+                        : `BID ${formatCurrency(nextBidLakhs)} (${myTeamId})`}
+                    </span>
                   </button>
                 </div>
               ) : (
@@ -694,68 +737,21 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
                     ))}
                 </div>
               )}
-
-              {/* Right: 3D Camera Angle Presets */}
-              <div className="flex items-center gap-1 shrink-0">
-                <Camera className="w-3.5 h-3.5 text-[#93C5FD] hidden xl:inline mr-0.5" />
-                {CAMERA_OPTIONS.map((cam) => (
-                  <button
-                    key={cam.id}
-                    type="button"
-                    onClick={() => handlePickCamera(cam.id)}
-                    className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer shrink-0 ${
-                      cameraPreset === cam.id
-                        ? 'bg-[#D4AF37] text-[#061534]'
-                        : 'bg-[#0C2355] text-[#CBD5E1] hover:bg-[#15357A]'
-                    }`}
-                  >
-                    {cam.label}
-                  </button>
-                ))}
-              </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* SLIDE-OVER / MODAL 10-FRANCHISE SQUAD DECKS DRAWER */}
-      {squadDrawerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="10-Franchise Squad Decks"
-          className="fixed inset-0 z-50 bg-[#050F24]/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div className="bg-[#F6F8FC] w-full max-w-[1400px] h-[88dvh] sm:h-[85vh] rounded-t-2xl sm:rounded-2xl border border-[#CBD8EE] flex flex-col overflow-hidden shadow-2xl">
-            <div className="bg-white border-b border-[#DCE5F4] px-4 sm:px-6 py-3 flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-base sm:text-lg font-extrabold text-[#0B1D3A]">
-                  Live 10-Franchise Squad Decks &amp; Remaining Purses
-                </h2>
-                <p className="text-xs text-[#64748B]">
-                  Tap any player card to inspect their IPL career stats
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSquadDrawerOpen(false)}
-                aria-label="Close squad decks drawer"
-                className="p-2 rounded-lg bg-[#EFF6FF] text-[#0B3B8C] hover:bg-[#DBEAFE] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 sm:p-5">
-              <SquadDeckColumns
-                room={room}
-                myTeamId={myTeamId}
-                onInspectPlayer={onInspectPlayer}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* UNIFIED RC20-STYLE AUCTION HUB (PLAYER LIST · MY SQUADS · TEAM WALLET) */}
+      <AuctionHubModal
+        open={hubOpen}
+        initialTab={hubInitialTab}
+        room={room}
+        myTeamId={myTeamId}
+        onClose={() => setHubOpen(false)}
+        onClaimTeam={onClaimTeam}
+        onInspectPlayer={onInspectPlayer}
+      />
     </div>
   );
 };

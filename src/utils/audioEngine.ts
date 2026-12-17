@@ -7,8 +7,10 @@ class AuctionAudioEngine {
   private step = 0;
   private isPlaying = false;
   private isMuted = false;
+  private voiceEnabled = true;
   private volume = 0.25;
   private theme: MusicTheme = 'lounge';
+  private lastSpokenAt = 0;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -33,6 +35,28 @@ class AuctionAudioEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.08);
     }
+    if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore headless speech errors
+      }
+    }
+  }
+
+  public setVoiceEnabled(enabled: boolean) {
+    this.voiceEnabled = enabled;
+    if (!enabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore headless speech errors
+      }
+    }
+  }
+
+  public getVoiceEnabled(): boolean {
+    return this.voiceEnabled;
   }
 
   public setVolume(vol: number) {
@@ -73,6 +97,45 @@ class AuctionAudioEngine {
     if (this.musicTimer !== null) {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
+    }
+  }
+
+  private speak(text: string, priority = false) {
+    if (this.isMuted || !this.voiceEnabled) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const now = performance.now();
+    if (!priority && now - this.lastSpokenAt < 950) return;
+    this.lastSpokenAt = now;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.08;
+      utter.pitch = 0.96;
+      utter.volume = Math.min(1, Math.max(0.35, this.volume * 2.2));
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore speech synthesis restrictions
+    }
+  }
+
+  public announceBid(lakhs: number, teamName?: string) {
+    const label =
+      lakhs >= 100
+        ? `${(lakhs / 100).toFixed(lakhs % 100 === 0 ? 0 : 2)} crore`
+        : `${lakhs} lakh`;
+    const phrase = teamName ? `${label}, ${teamName}!` : label;
+    this.speak(phrase, false);
+  }
+
+  public announceHammer(sold: boolean, teamName?: string, lakhs?: number) {
+    if (sold && teamName) {
+      const priceLabel =
+        lakhs && lakhs >= 100
+          ? `${(lakhs / 100).toFixed(lakhs % 100 === 0 ? 0 : 2)} crore`
+          : `${lakhs || 0} lakh`;
+      this.speak(`Sold to ${teamName} for ${priceLabel}!`, true);
+    } else {
+      this.speak('Unsold.', true);
     }
   }
 

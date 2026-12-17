@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -8,7 +8,7 @@ import { getTeamCounts } from '../utils/auctionEngine';
 import { formatCurrency, roleFullLabel } from '../utils/formatters';
 import { getPlayerInitials, getPlayerPhotoUrl } from '../utils/photoResolver';
 
-export type CameraPreset = 'stage' | 'wide' | 'horseshoe' | 'bidder';
+export type CameraPreset = 'broadcast' | 'table' | 'stage' | 'wide' | 'arc';
 
 interface AuctionRoom3DProps {
   room: AuctionRoomDoc;
@@ -32,6 +32,7 @@ interface DeskEntry {
   beamMat: THREE.MeshBasicMaterial;
   worldPos: THREE.Vector3;
   camFocusPos: THREE.Vector3;
+  camLookPos: THREE.Vector3;
   shoulderAngle: number;
   shoulderVel: number;
   elbowAngle: number;
@@ -44,12 +45,12 @@ const _camTargetLook = new THREE.Vector3();
 const _dummyObj = new THREE.Object3D();
 
 const PRESET_VIEWS: Record<
-  Exclude<CameraPreset, 'bidder'>,
+  'stage' | 'wide' | 'arc',
   { pos: [number, number, number]; look: [number, number, number] }
 > = {
-  stage: { pos: [0, 5.15, 14.3], look: [0, 1.9, -1.7] },
-  wide: { pos: [0, 8.6, 19.6], look: [0, 1.5, -0.6] },
-  horseshoe: { pos: [0, 15.2, 12.6], look: [0, 0.5, 0.6] },
+  stage: { pos: [0, 2.75, 6.25], look: [0, 2.25, -2.3] },
+  wide: { pos: [0, 8.2, 18.8], look: [0, 1.5, -0.8] },
+  arc: { pos: [0, 14.8, 12.2], look: [0, 0.5, 0.5] },
 };
 
 function drawRoundRect(
@@ -295,6 +296,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
   onSelectTeamDesk,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [webglError, setWebglError] = useState(false);
 
   const stateRef = useRef({
     room,
@@ -315,15 +317,20 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
   });
 
   const boardRedrawTriggerRef = useRef<() => void>(() => {});
-  const cameraFollowActiveRef = useRef<boolean>(false);
+  const cameraFollowActiveRef = useRef<boolean>(true);
+  const snapCameraNextRef = useRef<boolean>(true);
   const focusTeamGoalRef = useRef<TeamId | null>(null);
   const lastFollowedBidSeqRef = useRef<number>(-1);
+  const lastBroadcastPhaseRef = useRef<string>('');
+  const broadcastShotModeRef = useRef<'table' | 'stage'>('stage');
 
   // Trigger camera transition whenever preset button is pressed
   useEffect(() => {
     if (presetTriggerSeq > 0) {
       focusTeamGoalRef.current = null;
+      broadcastShotModeRef.current = cameraPreset === 'stage' ? 'stage' : 'table';
       cameraFollowActiveRef.current = true;
+      snapCameraNextRef.current = true;
     }
   }, [presetTriggerSeq, cameraPreset]);
 
@@ -332,16 +339,44 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     if (inspectedTeamId) {
       focusTeamGoalRef.current = inspectedTeamId;
       cameraFollowActiveRef.current = true;
+      snapCameraNextRef.current = true;
     }
   }, [inspectedTeamId]);
 
-  // Calmly follow new bidder only when cameraPreset === 'bidder'
+  // RC20 TV Broadcast Camera Director:
+  // - Cuts cleanly to across-the-table close-ups when bids come in
+  // - Cuts back to the Stage Master (Auctioneer + Co-Host + Board) on new lot / every 4th bid / Sold & Unsold
   useEffect(() => {
-    if (cameraPreset === 'bidder' && room.phase === 'bidding' && room.highestBidderTeamId) {
-      if (room.bidSeq !== lastFollowedBidSeqRef.current) {
-        lastFollowedBidSeqRef.current = room.bidSeq;
+    if (cameraPreset !== 'broadcast' && cameraPreset !== 'table') return;
+
+    if (room.phase !== lastBroadcastPhaseRef.current) {
+      lastBroadcastPhaseRef.current = room.phase;
+      if (room.phase === 'sold_banner' || room.phase === 'unsold_banner') {
+        if (cameraPreset === 'broadcast') {
+          broadcastShotModeRef.current = 'stage';
+          cameraFollowActiveRef.current = true;
+          snapCameraNextRef.current = true;
+        }
+      } else if (room.phase === 'bidding' && !room.highestBidderTeamId) {
+        broadcastShotModeRef.current = cameraPreset === 'table' ? 'table' : 'stage';
         if (!focusTeamGoalRef.current) {
           cameraFollowActiveRef.current = true;
+          snapCameraNextRef.current = true;
+        }
+      }
+    }
+
+    if (room.phase === 'bidding' && room.highestBidderTeamId) {
+      if (room.bidSeq !== lastFollowedBidSeqRef.current) {
+        lastFollowedBidSeqRef.current = room.bidSeq;
+        if (cameraPreset === 'broadcast') {
+          broadcastShotModeRef.current = room.bidSeq % 4 === 3 ? 'stage' : 'table';
+        } else {
+          broadcastShotModeRef.current = 'table';
+        }
+        if (!focusTeamGoalRef.current) {
+          cameraFollowActiveRef.current = true;
+          snapCameraNextRef.current = true;
         }
       }
     }
@@ -399,10 +434,16 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     const width = container.clientWidth || 1280;
     const height = container.clientHeight || 720;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError(true);
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -414,6 +455,18 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
+
+    let contextLost = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      setWebglError(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
@@ -427,7 +480,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 140);
     camera.position.set(...PRESET_VIEWS.stage.pos);
 
     // Full free 360° orbit, zoom & pan ("scalene" multi-axis unrestricted inspection)
@@ -444,7 +497,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     controls.rotateSpeed = 0.85;
     controls.zoomSpeed = 1.15;
     controls.panSpeed = 0.85;
-    controls.minDistance = 2.4; // Close-up inspection of faces, laptops & paddles
+    controls.minDistance = 1.75; // Intimate table-level inspection of faces, flags, laptops & paddles
     controls.maxDistance = 30;
     controls.update();
 
@@ -1131,8 +1184,41 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         })
       );
 
-      // Tailored Blazer / Silk Top Torso + Collar + Lapels
+      // Tailored Blazer / Silk Top Torso + Collar + Lapels + Standing Lower Body
       const baseY = opts.seated ? 0.52 : 0.72;
+      if (!opts.seated) {
+        if (isFemale) {
+          // Tailored midi pencil skirt + slender legs + heels
+          const skirt = new THREE.Mesh(
+            track(new THREE.CylinderGeometry(0.135 * s, 0.165 * s, 0.46 * s, 16)),
+            opts.coatMat
+          );
+          skirt.position.y = 0.52 * s;
+          skirt.castShadow = true;
+          root.add(skirt);
+
+          [-0.055 * s, 0.055 * s].forEach((lx) => {
+            const leg = new THREE.Mesh(
+              track(new THREE.CylinderGeometry(0.038 * s, 0.03 * s, 0.36 * s, 10)),
+              skinM
+            );
+            leg.position.set(lx, 0.18 * s, 0);
+            root.add(leg);
+          });
+        } else {
+          // Tailored suit trousers
+          [-0.072 * s, 0.072 * s].forEach((lx) => {
+            const trouser = new THREE.Mesh(
+              track(new THREE.CylinderGeometry(0.068 * s, 0.055 * s, 0.74 * s, 10)),
+              opts.coatMat
+            );
+            trouser.position.set(lx, 0.37 * s, 0);
+            trouser.castShadow = true;
+            root.add(trouser);
+          });
+        }
+      }
+
       const topRad = (isFemale ? 0.156 : 0.185) * s;
       const botRad = (isFemale ? 0.132 : 0.154) * s;
       const torso = new THREE.Mesh(
@@ -1291,12 +1377,13 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       return { root, headGroup, baseY };
     };
 
-    // Build Expressive Auctioneer on Dais
+    // Build Expressive Auctioneer + Standing Female Co-Host + Flanking Stage Analysts (RC20 Stage Shot)
     const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 }));
+    const coHostDressMat = track(new THREE.MeshStandardMaterial({ color: 0x164e63, roughness: 0.48, metalness: 0.08 }));
     const auctioneerRig = buildRealisticPerson({
       gender: 'male',
       hairStyle: 'male_parted',
-      scale: 1.28,
+      scale: 1.24,
       coatMat: suitMat,
       skinHex: '#C68857',
       hairHex: '#27272A',
@@ -1316,6 +1403,80 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     auctLeftArm.position.set(-0.28, 1.62, 0.34);
     auctLeftArm.rotation.set(Math.PI * 0.38, 0, -0.2);
     podiumGroup.add(auctLeftArm);
+
+    // Standing Female Co-Host on the Dais beside the Auctioneer
+    const coHostRig = buildRealisticPerson({
+      gender: 'female',
+      hairStyle: 'female_waves',
+      scale: 1.18,
+      coatMat: coHostDressMat,
+      skinHex: '#D9A278',
+      hairHex: '#1C1917',
+      beard: 'clean',
+      glasses: false,
+      lipHex: '#B94A5C',
+      seated: false,
+    });
+    coHostRig.root.position.set(-1.38, 0.48, 0.22);
+    coHostRig.root.rotation.y = 0.24;
+    podiumGroup.add(coHostRig.root);
+
+    // Sculpted Arms + Sleek Dark Tablet held naturally at waist height by Co-Host
+    [-0.22, 0.22].forEach((ax, aIdx) => {
+      const arm = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.036, 0.03, 0.38, 10)),
+        coHostDressMat
+      );
+      arm.position.set(ax, 1.02, aIdx === 1 ? 0.08 : 0.02);
+      arm.rotation.set(aIdx === 1 ? 0.42 : 0.08, 0, aIdx === 0 ? -0.1 : 0.12);
+      coHostRig.root.add(arm);
+    });
+    const cueTablet = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.2, 0.26, 0.015)),
+      darkMetalMat
+    );
+    cueTablet.position.set(0.18, 0.96, 0.22);
+    cueTablet.rotation.set(-0.65, -0.18, 0.08);
+    coHostRig.root.add(cueTablet);
+
+    // Flanking Stage Analyst Wing Tables + Seated Broadcast Officials (visible in Stage Wide Shot)
+    [-2.55, 2.55].forEach((sx, sIdx) => {
+      const sideWing = new THREE.Group();
+      sideWing.position.set(sx, 0.22, -0.25);
+      sideWing.rotation.y = sIdx === 0 ? 0.28 : -0.28;
+
+      const wingDesk = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.78, 0.84, 0.72, 24)),
+        royalBlueMat
+      );
+      wingDesk.position.y = 0.36;
+      wingDesk.castShadow = true;
+      sideWing.add(wingDesk);
+
+      const wingTop = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.84, 0.84, 0.06, 24)),
+        whiteMarbleMat
+      );
+      wingTop.position.y = 0.75;
+      sideWing.add(wingTop);
+
+      const analyst = buildRealisticPerson({
+        gender: sIdx === 0 ? 'male' : 'female',
+        hairStyle: sIdx === 0 ? 'male_short' : 'female_bun',
+        scale: 1.02,
+        coatMat: suitMat,
+        skinHex: sIdx === 0 ? '#B57644' : '#E0B48F',
+        hairHex: '#1C1917',
+        beard: sIdx === 0 ? 'stubble' : 'clean',
+        glasses: sIdx === 0,
+        hasTie: sIdx === 0,
+        seated: true,
+      });
+      analyst.root.position.set(0, 0, -0.52);
+      sideWing.add(analyst.root);
+
+      podiumGroup.add(sideWing);
+    });
 
     // Brass Strike Anvil + Hardwood/Brass Gavel
     const anvil = new THREE.Mesh(
@@ -1523,7 +1684,33 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       rot: i * 0.4,
     }));
 
-    // Laptop Screen Procedural Analytics Texture (shared across all 20 laptops)
+    const chairMat = track(
+      new THREE.MeshStandardMaterial({ color: 0x172554, roughness: 0.65, metalness: 0.15 })
+    );
+
+    // Bottle Geometry + Brand Label Sleeve (RC20 circular banquet tabletop realism)
+    const bottlePts = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.036, 0),
+      new THREE.Vector2(0.038, 0.13),
+      new THREE.Vector2(0.015, 0.175),
+      new THREE.Vector2(0.017, 0.205),
+      new THREE.Vector2(0, 0.205),
+    ];
+    const bottleGeo = track(new THREE.LatheGeometry(bottlePts, 16));
+    const bottleLabelGeo = track(new THREE.CylinderGeometry(0.039, 0.039, 0.065, 16, 1, true));
+    const bottleLabelMat = track(
+      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.3, metalness: 0.1 })
+    );
+    const bottleCapGeo = track(new THREE.CylinderGeometry(0.019, 0.019, 0.018, 12));
+
+    // Draped Banquet Satin Tablecloth Palette (Crimson, Royal Blue, Amber Gold, Teal, Emerald like RC20)
+    const CLOTH_PALETTE = [0x991b1b, 0x1e3a8a, 0x7c2d12, 0x065f46, 0x581c87];
+    const tableTrimWhiteMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.05 })
+    );
+
+    // Laptop Screen Procedural Analytics Texture showing "AUCTION HUB"
     const lapCanvas = document.createElement('canvas');
     lapCanvas.width = 256;
     lapCanvas.height = 160;
@@ -1531,41 +1718,25 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     lCtx.fillStyle = '#0F172A';
     lCtx.fillRect(0, 0, 256, 160);
     lCtx.fillStyle = '#1E3A8A';
-    lCtx.fillRect(0, 0, 256, 26);
+    lCtx.fillRect(0, 0, 256, 32);
     lCtx.fillStyle = '#F5C451';
-    lCtx.fillRect(14, 38, 90, 14);
+    lCtx.font = '800 18px Outfit, sans-serif';
+    lCtx.fillText('AUCTION HUB', 14, 22);
     lCtx.fillStyle = '#38BDF8';
-    lCtx.fillRect(14, 62, 160, 10);
+    lCtx.fillRect(14, 48, 150, 14);
     lCtx.fillStyle = '#94A3B8';
-    lCtx.fillRect(14, 82, 220, 8);
-    lCtx.fillRect(14, 98, 190, 8);
-    lCtx.fillRect(14, 114, 210, 8);
+    lCtx.fillRect(14, 74, 220, 10);
+    lCtx.fillRect(14, 94, 190, 10);
+    lCtx.fillRect(14, 114, 205, 10);
     lCtx.fillStyle = '#10B981';
-    lCtx.fillRect(184, 38, 56, 28);
+    lCtx.fillRect(180, 44, 62, 32);
     const lapTex = track(new THREE.CanvasTexture(lapCanvas));
     lapTex.colorSpace = THREE.SRGBColorSpace;
-    const laptopScreenMat = track(
-      new THREE.MeshBasicMaterial({ map: lapTex })
-    );
+    const laptopScreenMat2 = track(new THREE.MeshBasicMaterial({ map: lapTex }));
 
-    const chairMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x172554, roughness: 0.65, metalness: 0.15 })
-    );
-
-    // Bottle Geometry (AutoCAD LatheGeometry)
-    const bottlePts = [
-      new THREE.Vector2(0, 0),
-      new THREE.Vector2(0.032, 0),
-      new THREE.Vector2(0.034, 0.11),
-      new THREE.Vector2(0.015, 0.15),
-      new THREE.Vector2(0.017, 0.175),
-      new THREE.Vector2(0, 0.175),
-    ];
-    const bottleGeo = track(new THREE.LatheGeometry(bottlePts, 14));
-
-    // 7. Ten Franchise Desks Arranged in Realistic 2-Tier Staggered Auction Theater
-    // Front Tier (5 desks): radius 7.4, y = 0.04
-    // Rear Elevated Tier (5 desks): radius 10.65, y = 0.62, staggered cleanly between front desks
+    // 7. Ten Franchise Circular Banquet Tables Arranged in 2-Tier Staggered Auction Theater
+    // Front Tier (5 circular tables): radius 7.45, y = 0.04
+    // Rear Elevated Tier (5 circular tables): radius 10.75, y = 0.62
     const desks: DeskEntry[] = [];
     const clickableTargets: THREE.Object3D[] = [];
 
@@ -1601,7 +1772,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           depthWrite: false,
         })
       );
-      const glowRing = new THREE.Mesh(track(new THREE.RingGeometry(1.1, 1.38, 32)), glowRingMat);
+      const glowRing = new THREE.Mesh(track(new THREE.RingGeometry(1.18, 1.48, 32)), glowRingMat);
       glowRing.rotation.x = -Math.PI / 2;
       glowRing.position.y = 0.015;
       deskGroup.add(glowRing);
@@ -1616,94 +1787,183 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         })
       );
       const beamCone = new THREE.Mesh(
-        track(new THREE.CylinderGeometry(0.42, 1.25, 5.4, 24, 1, true)),
+        track(new THREE.CylinderGeometry(0.45, 1.32, 5.4, 24, 1, true)),
         beamMat
       );
       beamCone.position.y = 2.75;
       deskGroup.add(beamCone);
 
-      // Desk Base Kickplate + Chamfered Cabinet + Cantilevered Marble Top
-      const kickPlate = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.02, 0.08, 0.78)),
+      // Circular Draped Satin Banquet Table (RC20-style draped skirt + crisp top rim)
+      const clothColor = CLOTH_PALETTE[index % CLOTH_PALETTE.length];
+      const satinClothMat = track(
+        new THREE.MeshStandardMaterial({
+          color: clothColor,
+          roughness: 0.68,
+          metalness: 0.08,
+        })
+      );
+
+      const tableSkirt = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(1.12, 1.24, 0.76, 36)),
+        satinClothMat
+      );
+      tableSkirt.position.y = 0.39;
+      tableSkirt.castShadow = true;
+      tableSkirt.receiveShadow = true;
+      tableSkirt.userData.teamId = tid;
+      deskGroup.add(tableSkirt);
+      clickableTargets.push(tableSkirt);
+
+      // Subtle vertical satin drapery folds around circular table skirt
+      for (let fIdx = 0; fIdx < 10; fIdx++) {
+        const fa = (fIdx / 10) * Math.PI * 2;
+        const fold = new THREE.Mesh(
+          track(new THREE.CylinderGeometry(0.032, 0.05, 0.72, 8)),
+          satinClothMat
+        );
+        fold.position.set(Math.sin(fa) * 1.15, 0.38, Math.cos(fa) * 1.15);
+        deskGroup.add(fold);
+      }
+
+      // Crisp Gold-Rimmed White/Satin Tabletop
+      const tableTop = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(1.18, 1.15, 0.065, 36)),
+        tableTrimWhiteMat
+      );
+      tableTop.position.y = 0.79;
+      tableTop.castShadow = true;
+      tableTop.receiveShadow = true;
+      tableTop.userData.teamId = tid;
+      deskGroup.add(tableTop);
+      clickableTargets.push(tableTop);
+
+      const topCenterCloth = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(1.06, 1.06, 0.015, 36)),
+        satinClothMat
+      );
+      topCenterCloth.position.y = 0.825;
+      deskGroup.add(topCenterCloth);
+
+      // Gold Brass Rim Collar
+      const rimRing = new THREE.Mesh(
+        track(new THREE.TorusGeometry(1.16, 0.018, 10, 36)),
         brushedGoldMat
       );
-      kickPlate.position.y = 0.04;
-      deskGroup.add(kickPlate);
+      rimRing.rotation.x = Math.PI / 2;
+      rimRing.position.y = 0.795;
+      deskGroup.add(rimRing);
 
-      const body = new THREE.Mesh(track(new THREE.BoxGeometry(1.96, 0.7, 0.72)), navyLacquerMat);
-      body.position.y = 0.43;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      body.userData.teamId = tid;
-      deskGroup.add(body);
-      clickableTargets.push(body);
-
-      const counterTop = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.14, 0.075, 0.88)),
-        whiteMarbleMat
-      );
-      counterTop.position.y = 0.815;
-      counterTop.castShadow = true;
-      counterTop.userData.teamId = tid;
-      deskGroup.add(counterTop);
-      clickableTargets.push(counterTop);
-
-      // Brass Trim Lip under Countertop
-      const lipTrim = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.16, 0.025, 0.9)),
-        brushedGoldMat
-      );
-      lipTrim.position.y = 0.77;
-      deskGroup.add(lipTrim);
-
-      // Invisible generous click hitbox over entire desk + managers for effortless touch selection
+      // Invisible generous click hitbox over circular table + officials
       const hitProxy = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.35, 1.85, 1.75)),
+        track(new THREE.CylinderGeometry(1.38, 1.38, 1.9, 18)),
         track(new THREE.MeshBasicMaterial({ visible: false }))
       );
-      hitProxy.position.set(0, 0.9, -0.2);
+      hitProxy.position.set(0, 0.95, -0.2);
       hitProxy.userData.teamId = tid;
       deskGroup.add(hitProxy);
       clickableTargets.push(hitProxy);
 
-      // Twin Hinged Aluminum Laptops + Mineral Water Bottles + Leather Folios on Tabletop
-      [-0.56, 0.14].forEach((lx) => {
+      // Mini Chrome Desk Flagpole + Double-Sided Franchise Flag on Table Side-Front (keeps faces clear)
+      const flagGroup = new THREE.Group();
+      flagGroup.position.set(-0.56, 0.83, 0.34);
+      deskGroup.add(flagGroup);
+
+      const flagBase = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.05, 0.07, 0.022, 16)),
+        chromeMat
+      );
+      flagGroup.add(flagBase);
+
+      const flagPole = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.009, 0.011, 0.32, 10)),
+        chromeMat
+      );
+      flagPole.position.y = 0.16;
+      flagGroup.add(flagPole);
+
+      const flagFinial = new THREE.Mesh(
+        track(new THREE.SphereGeometry(0.016, 10, 10)),
+        brushedGoldMat
+      );
+      flagFinial.position.y = 0.325;
+      flagGroup.add(flagFinial);
+
+      const flagCanvas = document.createElement('canvas');
+      flagCanvas.width = 256;
+      flagCanvas.height = 144;
+      const flCtx = flagCanvas.getContext('2d')!;
+      flCtx.fillStyle = f.primaryColor;
+      flCtx.fillRect(0, 0, 256, 144);
+      flCtx.strokeStyle = '#F5C451';
+      flCtx.lineWidth = 10;
+      flCtx.strokeRect(5, 5, 246, 134);
+      flCtx.fillStyle = '#FFFFFF';
+      flCtx.textAlign = 'center';
+      flCtx.textBaseline = 'middle';
+      flCtx.font = '800 56px Outfit, sans-serif';
+      flCtx.fillText(f.shortName, 128, 66);
+      flCtx.fillStyle = '#FDE68A';
+      flCtx.font = '700 18px Outfit, sans-serif';
+      flCtx.fillText(f.city.toUpperCase(), 128, 114);
+      const flagTex = track(new THREE.CanvasTexture(flagCanvas));
+      flagTex.colorSpace = THREE.SRGBColorSpace;
+
+      const flagCloth = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(0.24, 0.14)),
+        track(new THREE.MeshBasicMaterial({ map: flagTex, side: THREE.DoubleSide }))
+      );
+      flagCloth.position.set(0.12, 0.24, 0);
+      flagCloth.rotation.y = 0.22;
+      flagGroup.add(flagCloth);
+
+      // Twin Hinged Laptops Facing Strategists + Labelled Mineral Water Bottles + Team Ledger
+      [-0.58, 0.32].forEach((lx, lIdx) => {
+        const lapGrp = new THREE.Group();
+        lapGrp.position.set(lx, 0.835, lIdx === 0 ? -0.32 : -0.42);
+        lapGrp.rotation.y = lIdx === 0 ? 0.35 : -0.25;
+        deskGroup.add(lapGrp);
+
         const lapBase = new THREE.Mesh(
-          track(new THREE.BoxGeometry(0.34, 0.018, 0.23)),
+          track(new THREE.BoxGeometry(0.32, 0.016, 0.22)),
           chromeMat
         );
-        lapBase.position.set(lx, 0.86, -0.04);
-        deskGroup.add(lapBase);
+        lapGrp.add(lapBase);
 
         const lapLid = new THREE.Mesh(
-          track(new THREE.BoxGeometry(0.34, 0.21, 0.014)),
+          track(new THREE.BoxGeometry(0.32, 0.2, 0.012)),
           chromeMat
         );
-        lapLid.position.set(lx, 0.955, 0.065);
-        lapLid.rotation.x = 0.22;
-        deskGroup.add(lapLid);
+        lapLid.position.set(0, 0.095, 0.1);
+        lapLid.rotation.x = 0.24;
+        lapGrp.add(lapLid);
 
         const lapGlow = new THREE.Mesh(
-          track(new THREE.PlaneGeometry(0.3, 0.17)),
-          laptopScreenMat
+          track(new THREE.PlaneGeometry(0.29, 0.17)),
+          laptopScreenMat2
         );
-        lapGlow.position.set(lx, 0.955, 0.055);
-        lapGlow.rotation.set(0.22, Math.PI, 0);
-        deskGroup.add(lapGlow);
+        lapGlow.position.set(0, 0.095, 0.092);
+        lapGlow.rotation.set(0.24, Math.PI, 0);
+        lapGrp.add(lapGlow);
       });
 
-      [-0.86, 0.45].forEach((bx) => {
-        const btl = new THREE.Mesh(bottleGeo, glassMat);
-        btl.position.set(bx, 0.855, 0.08);
-        deskGroup.add(btl);
+      [
+        [-0.08, 0.24],
+        [0.44, 0.18],
+        [0.12, 0.36],
+      ].forEach(([bx, bz]) => {
+        const bGrp = new THREE.Group();
+        bGrp.position.set(bx, 0.835, bz);
+        bGrp.add(new THREE.Mesh(bottleGeo, glassMat));
+        const sleeve = new THREE.Mesh(bottleLabelGeo, bottleLabelMat);
+        sleeve.position.y = 0.072;
+        bGrp.add(sleeve);
+        const cap = new THREE.Mesh(bottleCapGeo, bottleLabelMat);
+        cap.position.y = 0.21;
+        bGrp.add(cap);
+        deskGroup.add(bGrp);
       });
 
-      const folio = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, 0.02, 0.2)), royalBlueMat);
-      folio.position.set(0.68, 0.862, -0.05);
-      folio.rotation.y = -0.18;
-      deskGroup.add(folio);
-
-      // Front LED Team Purse & Status Screen
+      // Curved Front LED Team Purse & Status Plaque on Banquet Table Skirt
       const screenCanvas = document.createElement('canvas');
       screenCanvas.width = 256;
       screenCanvas.height = 128;
@@ -1717,11 +1977,11 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           metalness: 0.1,
           emissive: new THREE.Color(0xffffff),
           emissiveMap: screenTex,
-          emissiveIntensity: 0.48,
+          emissiveIntensity: 0.45,
         })
       );
-      const frontScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(1.82, 0.62)), screenMat);
-      frontScreen.position.set(0, 0.43, 0.37);
+      const frontScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(1.16, 0.44)), screenMat);
+      frontScreen.position.set(0, 0.43, 1.21);
       frontScreen.userData.teamId = tid;
       deskGroup.add(frontScreen);
       clickableTargets.push(frontScreen);
@@ -1735,17 +1995,24 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         new THREE.MeshStandardMaterial({ map: paddleTex, roughness: 0.32, metalness: 0.1 })
       );
 
-      // Three Seated Realistic Franchise Officials behind each table
-      [-0.62, 0, 0.62].forEach((mx, mIdx) => {
+      // 3 Realistic Franchise Officials Seated Around the Circular Table Rear Arc!
+      const seatArc = [
+        { x: -0.78, z: -0.92, yaw: 0.36 },
+        { x: 0.0, z: -1.16, yaw: 0.0 },
+        { x: 0.78, z: -0.92, yaw: -0.34 },
+      ];
+
+      seatArc.forEach((seat, mIdx) => {
         const mgrGroup = new THREE.Group();
-        mgrGroup.position.set(mx, 0, -0.62);
+        mgrGroup.position.set(seat.x, 0, seat.z);
+        mgrGroup.rotation.y = seat.yaw;
 
         // Ergonomic Swivel Chair (Backrest + Cushion + Chrome Stem)
         const chairBack = new THREE.Mesh(
-          track(new THREE.BoxGeometry(0.38, 0.68, 0.08)),
+          track(new THREE.BoxGeometry(0.4, 0.66, 0.08)),
           chairMat
         );
-        chairBack.position.set(0, 0.68, -0.19);
+        chairBack.position.set(0, 0.68, -0.2);
         mgrGroup.add(chairBack);
 
         const chairStem = new THREE.Mesh(
@@ -1757,7 +2024,6 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
         const skinHex = SKIN_PALETTE[(index + mIdx * 2) % SKIN_PALETTE.length];
         const hairHex = HAIR_PALETTE[(index * 2 + mIdx) % HAIR_PALETTE.length];
-        // Mix realistic female and male franchise owners, directors & strategists
         const isFemaleOfficial =
           (mIdx === 1 && index % 2 === 0) ||
           (mIdx === 2 && (index === 2 || index === 4 || index === 7 || index === 9)) ||
@@ -1782,7 +2048,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         const person = buildRealisticPerson({
           gender: isFemaleOfficial ? 'female' : 'male',
           hairStyle,
-          scale: isFemaleOfficial ? 0.94 : 0.97,
+          scale: isFemaleOfficial ? 0.96 : 1.0,
           coatMat: mIdx === 1 ? navyLacquerMat : teamJerseyMat,
           skinHex,
           hairHex,
@@ -1792,25 +2058,27 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           lipHex: lipColors[(index + mIdx) % lipColors.length],
           seated: true,
         });
+        // Subtle natural head angle toward center/teammates (not robotic symmetry)
+        person.headGroup.rotation.y = mIdx === 0 ? 0.16 : mIdx === 2 ? -0.14 : 0.05;
         mgrGroup.add(person.root);
 
-        // Resting Left Forearm on Desk for Analyst / Strategist
+        // Natural forearm pose on tabletop edge
         if (mIdx < 2) {
           const restArm = new THREE.Mesh(
             track(new THREE.CylinderGeometry(0.038, 0.034, 0.36, 8)),
             mIdx === 1 ? navyLacquerMat : teamJerseyMat
           );
-          restArm.rotation.x = Math.PI * 0.42;
-          restArm.position.set(0.14, 0.87, 0.24);
+          restArm.rotation.set(Math.PI * 0.42, 0, mIdx === 0 ? 0.25 : -0.18);
+          restArm.position.set(mIdx === 0 ? 0.14 : -0.12, 0.87, 0.22);
           mgrGroup.add(restArm);
         }
 
         deskGroup.add(mgrGroup);
 
-        // Right Chief Bidder: Articulated 2-Joint Arm + Large Branded 3D Bidding Paddle
+        // Right Chief Bidder: Articulated 2-Joint Arm + Branded 3D Bidding Paddle
         if (mIdx === 2) {
           const shoulderPivot = new THREE.Group();
-          shoulderPivot.position.set(mx + 0.19, 0.96, -0.52);
+          shoulderPivot.position.set(seat.x + 0.18, 0.96, seat.z + 0.1);
           deskGroup.add(shoulderPivot);
 
           const upperArm = new THREE.Mesh(
@@ -1833,54 +2101,60 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           forearm.position.set(0, 0, 0.15);
           elbowPivot.add(forearm);
 
-          // Anodized Gold Paddle Shaft + Double-Sided High-Res Branded Disc
+          // Anodized Gold Paddle Shaft + Double-Sided Branded Disc
           const paddleShaft = new THREE.Mesh(
-            track(new THREE.CylinderGeometry(0.018, 0.02, 0.56, 10)),
+            track(new THREE.CylinderGeometry(0.018, 0.02, 0.54, 10)),
             brushedGoldMat
           );
-          paddleShaft.position.set(0, 0.28, 0.29);
+          paddleShaft.position.set(0, 0.27, 0.29);
           elbowPivot.add(paddleShaft);
 
           const paddleRim = new THREE.Mesh(
-            track(new THREE.TorusGeometry(0.27, 0.024, 10, 28)),
+            track(new THREE.TorusGeometry(0.25, 0.022, 10, 28)),
             brushedGoldMat
           );
-          paddleRim.position.set(0, 0.72, 0.29);
+          paddleRim.position.set(0, 0.69, 0.29);
           elbowPivot.add(paddleRim);
 
           const paddleCore = new THREE.Mesh(
-            track(new THREE.CylinderGeometry(0.265, 0.265, 0.036, 28)),
+            track(new THREE.CylinderGeometry(0.245, 0.245, 0.034, 28)),
             whiteMarbleMat
           );
           paddleCore.rotation.x = Math.PI / 2;
-          paddleCore.position.set(0, 0.72, 0.29);
+          paddleCore.position.set(0, 0.69, 0.29);
           elbowPivot.add(paddleCore);
 
           const faceFront = new THREE.Mesh(
-            track(new THREE.CircleGeometry(0.26, 28)),
+            track(new THREE.CircleGeometry(0.24, 28)),
             paddleFaceMat
           );
-          faceFront.position.set(0, 0.72, 0.312);
+          faceFront.position.set(0, 0.69, 0.31);
           elbowPivot.add(faceFront);
 
           const faceBack = new THREE.Mesh(
-            track(new THREE.CircleGeometry(0.26, 28)),
+            track(new THREE.CircleGeometry(0.24, 28)),
             paddleFaceMat
           );
           faceBack.rotation.y = Math.PI;
-          faceBack.position.set(0, 0.72, 0.268);
+          faceBack.position.set(0, 0.69, 0.27);
           elbowPivot.add(faceBack);
 
           shoulderPivot.rotation.x = 0.58;
           elbowPivot.rotation.x = 0.42;
 
-          // Compute calm, balanced world positions for desk inspection & Bidder view (~6.2m back)
+          // RC20-Style Intimate Table-Level Broadcast Framing (~3.15m across the circular table!)
           const worldPos = new THREE.Vector3(x, baseY + 0.95, z);
           const dirToCenter = new THREE.Vector3(0 - x, 0, -2.0 - z).normalize();
+          const sideVec = new THREE.Vector3(-dirToCenter.z, 0, dirToCenter.x);
           const camFocusPos = new THREE.Vector3(
-            x + dirToCenter.x * 6.0,
-            baseY + 2.95,
-            z + dirToCenter.z * 6.0
+            x + dirToCenter.x * 3.1 + sideVec.x * 0.45,
+            baseY + 1.66,
+            z + dirToCenter.z * 3.1 + sideVec.z * 0.45
+          );
+          const camLookPos = new THREE.Vector3(
+            x - dirToCenter.x * 0.45,
+            baseY + 1.18,
+            z - dirToCenter.z * 0.45
           );
 
           desks.push({
@@ -1894,6 +2168,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
             beamMat,
             worldPos,
             camFocusPos,
+            camLookPos,
             shoulderAngle: 0.58,
             shoulderVel: 0,
             elbowAngle: 0.42,
@@ -2015,13 +2290,13 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         },
       ];
       statCols.forEach((sc, idx) => {
-        const sx = 358 + idx * 158;
+        const sx = 354 + idx * 158;
         ctx.fillStyle = '#93C5FD';
-        ctx.font = '700 16px Outfit, sans-serif';
-        ctx.fillText(sc.k, sx, 242);
+        ctx.font = '700 15px Outfit, sans-serif';
+        ctx.fillText(sc.k, sx, 240);
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = '700 26px monospace';
-        ctx.fillText(sc.v, sx, 280);
+        ctx.font = '700 21px monospace';
+        ctx.fillText(sc.v, sx, 278, 146);
       });
 
       ctx.fillStyle = '#FFFFFF';
@@ -2130,8 +2405,8 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         lastBidWaveSeq = r.bidSeq;
         const winDesk = desks.find((dItem) => dItem.teamId === r.highestBidderTeamId);
         if (winDesk) {
-          bidWaveRing.position.set(winDesk.worldPos.x, winDesk.worldPos.y + 0.3, winDesk.worldPos.z);
-          bidWaveRing.scale.set(0.6, 0.6, 0.6);
+          bidWaveRing.position.set(winDesk.worldPos.x, winDesk.worldPos.y - 0.1, winDesk.worldPos.z);
+          bidWaveRing.scale.set(1.1, 1.1, 1.1);
           bidWaveLife = 0.85;
         }
       }
@@ -2290,7 +2565,11 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     let confettiLife = 0;
 
     function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const gl = renderer.getContext() as WebGL2RenderingContext | null;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = requestAnimationFrame(cb);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
@@ -2306,6 +2585,10 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     }
 
     function tick() {
+      if (contextLost) {
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
       const delta = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
       const { room: r, remainingMs: remMs, cameraPreset: preset } = stateRef.current;
@@ -2314,13 +2597,13 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       drawResultCard();
       syncDesks(delta);
 
-      // Animate rising bid pulse ring above bidding desk
+      // Animate subtle gold bid pulse halo around tabletop rim (never obscures faces)
       if (bidWaveLife > 0) {
         bidWaveLife -= delta;
-        bidWaveRing.position.y += 1.45 * delta;
-        const sc = 1 + (0.85 - bidWaveLife) * 1.6;
+        bidWaveRing.position.y += 0.35 * delta;
+        const sc = 1.25 + (0.85 - bidWaveLife) * 0.9;
         bidWaveRing.scale.set(sc, sc, sc);
-        bidWaveMat.opacity = Math.max(0, (bidWaveLife / 0.85) * 0.78);
+        bidWaveMat.opacity = Math.max(0, (bidWaveLife / 0.85) * 0.32);
       } else {
         bidWaveMat.opacity = 0;
       }
@@ -2390,35 +2673,50 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
       if (cameraFollowActiveRef.current) {
         const focusTid = focusTeamGoalRef.current;
+        const { myTeamId: mine } = stateRef.current;
         if (focusTid) {
           const desk = desks.find((dItem) => dItem.teamId === focusTid);
           if (desk) {
             _camTargetPos.copy(desk.camFocusPos);
-            _camTargetLook.copy(desk.worldPos);
+            _camTargetLook.copy(desk.camLookPos);
           }
-        } else if (preset === 'bidder' && r.highestBidderTeamId) {
-          const desk = desks.find((dItem) => dItem.teamId === r.highestBidderTeamId);
+        } else if (
+          preset === 'table' ||
+          (preset === 'broadcast' && broadcastShotModeRef.current === 'table')
+        ) {
+          const targetTid = r.highestBidderTeamId || mine || TEAM_IDS[0];
+          const desk = desks.find((dItem) => dItem.teamId === targetTid);
           if (desk) {
             _camTargetPos.copy(desk.camFocusPos);
-            _camTargetLook.copy(desk.worldPos);
+            _camTargetLook.copy(desk.camLookPos);
+          } else {
+            _camTargetPos.set(...PRESET_VIEWS.stage.pos);
+            _camTargetLook.set(...PRESET_VIEWS.stage.look);
           }
         } else {
-          const v = preset === 'bidder' ? PRESET_VIEWS.stage : PRESET_VIEWS[preset];
+          const viewKey = preset === 'wide' || preset === 'arc' ? preset : 'stage';
+          const v = PRESET_VIEWS[viewKey];
           _camTargetPos.set(...v.pos);
           _camTargetLook.set(...v.look);
         }
 
-        // Calm broadcast damping: smooth glide on Bidder mode (2.1), deliberate settle on Presets (3.8)
-        const camLambda = preset === 'bidder' && !focusTid ? 2.1 : 3.8;
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, camLambda, delta);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, camLambda, delta);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, camLambda, delta);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camTargetLook.x, camLambda, delta);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camTargetLook.y, camLambda, delta);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camTargetLook.z, camLambda, delta);
-
-        if (camera.position.distanceTo(_camTargetPos) < 0.08) {
+        if (snapCameraNextRef.current) {
+          camera.position.copy(_camTargetPos);
+          controls.target.copy(_camTargetLook);
+          snapCameraNextRef.current = false;
           cameraFollowActiveRef.current = false;
+        } else {
+          const camLambda = preset === 'table' || preset === 'broadcast' ? 10.5 : 7.5;
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, camLambda, delta);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, camLambda, delta);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, camLambda, delta);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, _camTargetLook.x, camLambda, delta);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, _camTargetLook.y, camLambda, delta);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, _camTargetLook.z, camLambda, delta);
+
+          if (camera.position.distanceTo(_camTargetPos) < 0.08) {
+            cameraFollowActiveRef.current = false;
+          }
         }
       }
 
@@ -2450,6 +2748,8 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
       controls.dispose();
       disposables.forEach((item) => item.dispose());
       renderer.dispose();
@@ -2458,6 +2758,86 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       }
     };
   }, []);
+
+  if (webglError) {
+    const leaderTeam =
+      room.highestBidderTeamId && room.highestBidderTeamId in FRANCHISES
+        ? FRANCHISES[room.highestBidderTeamId as TeamId]
+        : null;
+    const bidVal = room.currentBidLakhs || player.basePriceLakhs;
+    const photoUrl = getPlayerPhotoUrl(player.id);
+    return (
+      <div
+        role="region"
+        aria-label="Broadcast Stage"
+        className="w-full h-full flex flex-col items-center justify-center px-6 py-4 bg-gradient-to-b from-[#071535] via-[#0b1f4d] to-[#050d24] text-white select-none overflow-hidden"
+      >
+        <div className="w-full max-w-4xl rounded-2xl border border-[#f5c451]/35 bg-[#09183a]/90 shadow-2xl p-5 flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-4">
+            <div className="flex items-center gap-4">
+              <div className="w-20 h-20 rounded-xl bg-slate-900 border border-amber-400/40 overflow-hidden flex items-center justify-center shrink-0">
+                {photoUrl ? (
+                  <img src={photoUrl} alt={player.name} className="w-full h-full object-cover object-top" />
+                ) : (
+                  <span className="text-xl font-black text-amber-300">{getPlayerInitials(player.name)}</span>
+                )}
+              </div>
+              <div>
+                <div className="text-xs font-bold uppercase tracking-widest text-amber-400">
+                  Live Broadcast Stage · {roleFullLabel(player.role)}
+                </div>
+                <h2 className="text-2xl font-black tracking-tight text-white">{player.name}</h2>
+                <div className="text-xs text-slate-300 mt-0.5">
+                  {player.country} · Base {formatCurrency(player.basePriceLakhs)}
+                </div>
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                {room.highestBidderTeamId ? 'Current Bid' : 'Opening Bid'}
+              </div>
+              <div className="text-3xl font-black text-amber-300">{formatCurrency(bidVal)}</div>
+              <div className="text-xs font-bold mt-1" style={{ color: leaderTeam?.primaryColor || '#94a3b8' }}>
+                {leaderTeam ? `Held by ${leaderTeam.shortName}` : 'Awaiting Opening Paddle'}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-5 gap-2">
+            {TEAM_IDS.map((tid) => {
+              const team = FRANCHISES[tid];
+              const state = room.teams[tid];
+              const isLeader = room.highestBidderTeamId === tid;
+              const isSelected = inspectedTeamId === tid || myTeamId === tid;
+              return (
+                <button
+                  key={tid}
+                  type="button"
+                  onClick={() => onSelectTeamDesk(tid)}
+                  className={`rounded-lg px-2.5 py-2 text-left border transition cursor-pointer ${
+                    isLeader
+                      ? 'bg-amber-400/20 border-amber-400'
+                      : isSelected
+                      ? 'bg-white/10 border-sky-400/70'
+                      : 'bg-white/5 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black" style={{ color: team.primaryColor }}>
+                      {team.shortName}
+                    </span>
+                    <span className="text-[10px] text-slate-300">{state?.squad.length ?? 0}/25</span>
+                  </div>
+                  <div className="text-[11px] font-bold text-white/90 mt-0.5">
+                    {formatCurrency(state?.purseLakhs ?? 0)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

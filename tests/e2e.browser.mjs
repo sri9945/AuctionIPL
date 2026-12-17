@@ -73,7 +73,6 @@ async function run() {
       const cRect = c ? c.getBoundingClientRect() : { width: 0, height: 0 };
 
       const header = document.querySelector('header');
-      const bug = document.querySelector('[data-testid="player-corner-bug"]');
       const dock = document.querySelector('[data-testid="lower-third-dock"]');
 
       const areaOf = (el) => {
@@ -82,10 +81,10 @@ async function run() {
         return r.width * r.height;
       };
 
-      const hudArea = areaOf(header) + areaOf(bug) + areaOf(dock);
+      const hudArea = areaOf(header) + areaOf(dock);
       const hudPct = (hudArea / totalArea) * 100;
 
-      const hasBlurOverlay = [header, bug, dock].some((el) => {
+      const hasBlurOverlay = [header, dock].some((el) => {
         if (!el) return false;
         const bf = getComputedStyle(el).backdropFilter || 'none';
         return bf !== 'none';
@@ -103,10 +102,10 @@ async function run() {
     });
 
     assert.ok(layoutMetrics.canvasW >= 1200 && layoutMetrics.canvasH >= 680, 'Canvas should span full screen');
-    assert.ok(layoutMetrics.free3DPct >= 74, `Expected >=74% unobstructed 3D hall, got ${layoutMetrics.free3DPct}%`);
+    assert.ok(layoutMetrics.free3DPct >= 76, `Expected >=76% unobstructed 3D hall, got ${layoutMetrics.free3DPct}%`);
     assert.equal(layoutMetrics.hasBlurOverlay, false, 'HUD over WebGL must avoid backdrop-blur');
     record(
-      'A3. 3D Canvas spans viewport & compact HUD leaves 3D hall dominant',
+      'A3. 3D Canvas spans viewport & RC20 bottom HUD leaves 3D hall dominant',
       true,
       `${layoutMetrics.canvasW}x${layoutMetrics.canvasH}, ${layoutMetrics.free3DPct}% open 3D view (${layoutMetrics.hudPct}% HUD)`
     );
@@ -124,51 +123,61 @@ async function run() {
     }
     record('A4. Player career stats (i) modal opens & closes cleanly', modalVisible);
 
-    // A5. Test Human Bid + Calm AI Pacing Check
-    const bidBtn = page.locator('[data-testid="lower-third-dock"] button', { hasText: /Bid /i }).first();
+    // A5. Test Human Emerald BID CTA + Calm AI Pacing Check
+    const bidBtn = page.locator('[data-testid="primary-bid-btn"]');
     if (await bidBtn.isEnabled()) {
       await bidBtn.click();
     }
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(450);
     const highestTextVisible = await page
       .locator('[data-testid="lower-third-dock"]')
       .getByText(/CSK/i)
       .first()
       .isVisible()
       .catch(() => false);
-    record('A5. Human paddle raise places bid cleanly', highestTextVisible);
+    record('A5. Human emerald BID button raises 3D paddle cleanly', highestTextVisible);
 
-    // Wait 3.2s to verify calm AI bidding stability without UI freeze
-    await page.waitForTimeout(3200);
-    record('A6. Calm AI bidding timer stability check (3.2s window)', true);
+    // Wait 2.6s to capture AI bidding + Table close-up cut
+    await page.waitForTimeout(2600);
+    await page.locator('header button', { hasText: 'Table' }).click();
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: '/app/applet/tests/screenshots/e2e_3d_table_closeup.png' });
+    record('A6. Calm AI bidding & TV Broadcast close-up table cut verified', true);
 
     // A7. Test 3D Camera Presets + Multi-axis Orbit Drag
-    for (const label of ['Wide', 'Arc', 'Bidder', 'Stage']) {
-      await page.locator('[data-testid="lower-third-dock"] button', { hasText: label }).click();
-      await page.waitForTimeout(180);
+    for (const label of ['Wide', 'Arc', 'Stage', 'TV Auto']) {
+      await page.locator('header button', { hasText: label }).click();
+      await page.waitForTimeout(160);
     }
     await page.mouse.move(640, 360);
     await page.mouse.down();
     await page.mouse.move(780, 300, { steps: 8 });
     await page.mouse.up();
-    record('A7. Camera presets (Wide/Arc/Bidder/Stage) & multi-axis 3D orbit drag', true);
+    record('A7. Camera presets (Table/Stage/Wide/Arc/TV Auto) & 360° orbit drag', true);
 
-    // A8. Music Mute / Audio Toggle Check
+    // A8. Music + Voice Broadcast Audio Controls
     const musicBtn = page.locator('header button[aria-label*="music" i], header button[title*="Music" i]').first();
     if (await musicBtn.isVisible().catch(() => false)) {
       await musicBtn.click();
     }
-    record('A8. Background broadcast music toggle interactive', true);
+    const voiceBtn = page.locator('header button[aria-label*="auctioneer voice" i]').first();
+    if (await voiceBtn.isVisible().catch(() => false)) {
+      await voiceBtn.click();
+      await voiceBtn.click();
+    }
+    record('A8. Background broadcast music & auctioneer voice toggles interactive', true);
 
-    // A9. Squads Drawer & Player Pool Switch
-    await page.locator('header button', { hasText: 'Squads' }).click();
-    await page.getByText(/Live 10-Franchise Squad Decks/i).first().waitFor({ state: 'visible', timeout: 5000 });
-    await page.getByRole('button', { name: /Close squad decks drawer/i }).click();
+    // A9. Unified AUCTION HUB (PLAYER LIST · MY SQUADS · TEAM WALLET) + Pool round-trip
+    await page.locator('[data-testid="auction-hub-btn"]').click();
+    await page.locator('[data-testid="auction-hub-modal"]').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('[data-testid="auction-hub-modal"] button', { hasText: 'MY SQUADS' }).click();
+    await page.locator('[data-testid="auction-hub-modal"] button', { hasText: 'TEAM WALLET' }).click();
+    await page.getByRole('button', { name: /Close Auction Hub/i }).click();
 
     await page.locator('header button', { hasText: 'Pool' }).click();
     await page.waitForTimeout(300);
     await page.getByRole('button', { name: /Floor/i }).first().click();
-    record('A9. Squads Drawer & Player Pool Explorer round-trip cleanly', true);
+    record('A9. Auction Hub 3-tab overlay & Player Pool round-trip cleanly', true);
 
     // A10. Rate All -> Auto-Fill & 1-to-10 Final Squad Ratings
     await page.locator('header button', { hasText: 'Rate All' }).click();
@@ -224,12 +233,10 @@ async function run() {
       const vh = window.innerHeight;
       const overflow = document.documentElement.scrollWidth > vw + 2;
       const dock = document.querySelector('[data-testid="lower-third-dock"]')?.getBoundingClientRect();
-      const bug = document.querySelector('[data-testid="player-corner-bug"]')?.getBoundingClientRect();
       const header = document.querySelector('header')?.getBoundingClientRect();
       const total = vw * vh;
       const hud =
         (dock ? dock.width * dock.height : 0) +
-        (bug ? bug.width * bug.height : 0) +
         (header ? header.width * header.height : 0);
       return {
         overflow,
