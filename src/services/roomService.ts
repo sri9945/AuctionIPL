@@ -184,6 +184,7 @@ export async function createMultiplayerRoom(params: {
     handleFirestoreError(err, OperationType.CREATE, partPath);
   }
 
+  await ensureUserProfile(hostUser);
   await updateUserActiveRoom(hostUser.uid, roomCode, chosenTeamId);
   return roomCode;
 }
@@ -282,6 +283,7 @@ export async function joinMultiplayerRoom(params: {
     }
   }
 
+  await ensureUserProfile(params.user);
   await updateUserActiveRoom(params.user.uid, code, reclaimedTeamId);
   return { room, reclaimedTeamId };
 }
