@@ -37,23 +37,23 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 bg-[#072152] text-white border-b border-[#D4AF37]/35 shadow-xs">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-12 md:h-14 flex items-center justify-between gap-4 sm:gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-4 md:px-6 h-11 md:h-14 flex items-center justify-between gap-2 md:gap-6 lg:gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={onGoHome}
-          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5C451] rounded-md"
+          className="flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5C451] rounded-md"
         >
-          <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#D4AF37] text-[#072152] flex items-center justify-center shrink-0">
+          <span className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-[#D4AF37] text-[#072152] flex items-center justify-center shrink-0">
             <Gavel className="w-4 h-4" />
           </span>
-          <span className="font-display text-sm sm:text-base font-bold tracking-tight text-white">
+          <span className="font-display text-sm md:text-base font-bold tracking-tight text-white">
             IPL Mega Auction
           </span>
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}
-        <nav className="hidden sm:flex items-center gap-4 md:gap-6 text-xs md:text-sm font-medium">
+        <nav className="hidden sm:flex items-center gap-2.5 md:gap-5 lg:gap-6 text-[11px] md:text-sm font-medium min-w-0">
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -75,7 +75,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </nav>
 
         {/* Zone 3: PWA Install + Account Action */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 shrink-0">
           <PWAInstallButton />
 
           {user ? (
@@ -83,7 +83,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={onSignOut}
               title={`Signed in as ${user.displayName || 'Manager'} — Click to sign out`}
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-white bg-white/10 border border-white/20 rounded-lg hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-white/10 border border-white/20 rounded-lg hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {user.photoURL ? (
                 <img
@@ -97,7 +97,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   {(user.displayName || 'M')[0]}
                 </span>
               )}
-              <span className="max-w-[96px] sm:max-w-[120px] truncate">
+              <span className="max-w-[76px] md:max-w-[120px] truncate">
                 {user.displayName || 'Manager'}
               </span>
               <LogOut className="w-3.5 h-3.5 text-[#CBD5E1]" />
@@ -106,11 +106,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onSignIn}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-bold text-[#072152] bg-[#F5C451] rounded-lg hover:bg-[#E8B844] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 md:px-4 py-1.5 md:py-2 text-xs font-bold text-[#072152] bg-[#F5C451] rounded-lg hover:bg-[#E8B844] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Google Sign In</span>
-              <span className="sm:hidden">Sign In</span>
+              <span className="hidden md:inline">Google Sign In</span>
+              <span className="md:hidden">Sign In</span>
             </button>
           ) : null}
         </div>

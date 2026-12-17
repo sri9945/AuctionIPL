@@ -37,11 +37,11 @@ export const PlayerInfoModal: React.FC<PlayerInfoModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="max-w-2xl w-full bg-white border border-[#D6E1F2] rounded-2xl shadow-xl overflow-hidden"
+        className="max-w-2xl w-full max-h-[92dvh] flex flex-col bg-white border border-[#D6E1F2] rounded-2xl shadow-xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Band */}
-        <div className="bg-gradient-to-r from-[#0B3B8C] to-[#154BA6] px-6 py-5 text-white flex items-start justify-between gap-4">
+        <div className="bg-gradient-to-r from-[#0B3B8C] to-[#154BA6] px-4 sm:px-6 py-4 sm:py-5 text-white flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-4">
             <PlayerPortrait player={player} teamId={currentTeamId} size="md" />
             <div>
@@ -80,7 +80,7 @@ export const PlayerInfoModal: React.FC<PlayerInfoModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-5 overflow-y-auto squad-scroll">
           <p className="text-sm text-[#334155] leading-relaxed">{player.bio}</p>
 
           {/* Valuation & Franchise Row */}

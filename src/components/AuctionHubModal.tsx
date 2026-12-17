@@ -114,11 +114,11 @@ export const AuctionHubModal: React.FC<AuctionHubModalProps> = ({
       <div className="bg-[#091B42] border border-[#D4AF37]/45 rounded-2xl w-full max-w-[1260px] h-[90dvh] flex flex-col overflow-hidden text-white shadow-2xl">
         {/* RC20 Broadcast Header + 3 Navigation Tabs */}
         <div className="bg-[#061433] border-b border-[#1E3B78] px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <h2 className="font-display text-base sm:text-xl font-extrabold tracking-wide text-white">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 min-w-0">
+            <h2 className="font-display text-sm sm:text-xl font-extrabold tracking-wide text-white shrink-0">
               AUCTION HUB
             </h2>
-            <div className="flex items-center gap-1 bg-[#0C214F] p-1 rounded-lg border border-[#1E3B78]">
+            <div className="flex items-center gap-1 bg-[#0C214F] p-1 rounded-lg border border-[#1E3B78] overflow-x-auto max-w-full">
               {[
                 { id: 'players' as HubTab, label: 'PLAYER LIST' },
                 { id: 'squads' as HubTab, label: 'MY SQUADS' },
@@ -128,7 +128,7 @@ export const AuctionHubModal: React.FC<AuctionHubModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setHubTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-extrabold tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`px-2 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-extrabold tracking-wide transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     hubTab === tab.id
                       ? 'bg-[#2563EB] text-white'
                       : 'text-[#93C5FD] hover:text-white hover:bg-[#14306B]'

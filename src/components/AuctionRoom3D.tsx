@@ -53,6 +53,12 @@ const PRESET_VIEWS: Record<
   arc: { pos: [0, 14.8, 12.2], look: [0, 0.5, 0.5] },
 };
 
+function computeAdaptiveFov(aspect: number): number {
+  if (!Number.isFinite(aspect) || aspect <= 0) return 44;
+  if (aspect >= 1.15) return 44;
+  return Math.min(62, Math.max(44, 44 + (1.15 - aspect) * 24));
+}
+
 function drawRoundRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -431,8 +437,10 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
-    const width = container.clientWidth || 1280;
-    const height = container.clientHeight || 720;
+    const width = container.clientWidth || window.innerWidth || 1280;
+    const height = container.clientHeight || window.innerHeight || 720;
+    let viewportAspect = width / height;
+    let prevIsPortrait = width < height;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -444,7 +452,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       setWebglError(true);
       return;
     }
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, false);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -480,7 +488,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(computeAdaptiveFov(viewportAspect), viewportAspect, 0.1, 140);
     camera.position.set(...PRESET_VIEWS.stage.pos);
 
     // Full free 360° orbit, zoom & pan ("scalene" multi-axis unrestricted inspection)
@@ -2674,11 +2682,16 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       if (cameraFollowActiveRef.current) {
         const focusTid = focusTeamGoalRef.current;
         const { myTeamId: mine } = stateRef.current;
+        const isNarrow = viewportAspect < 0.95;
         if (focusTid) {
           const desk = desks.find((dItem) => dItem.teamId === focusTid);
           if (desk) {
             _camTargetPos.copy(desk.camFocusPos);
             _camTargetLook.copy(desk.camLookPos);
+            if (isNarrow) {
+              const pullback = Math.min(1.4, 1 + (0.95 - viewportAspect) * 0.55);
+              _camTargetPos.sub(_camTargetLook).multiplyScalar(pullback).add(_camTargetLook);
+            }
           }
         } else if (
           preset === 'table' ||
@@ -2689,6 +2702,10 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           if (desk) {
             _camTargetPos.copy(desk.camFocusPos);
             _camTargetLook.copy(desk.camLookPos);
+            if (isNarrow) {
+              const pullback = Math.min(1.4, 1 + (0.95 - viewportAspect) * 0.55);
+              _camTargetPos.sub(_camTargetLook).multiplyScalar(pullback).add(_camTargetLook);
+            }
           } else {
             _camTargetPos.set(...PRESET_VIEWS.stage.pos);
             _camTargetLook.set(...PRESET_VIEWS.stage.look);
@@ -2698,6 +2715,11 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           const v = PRESET_VIEWS[viewKey];
           _camTargetPos.set(...v.pos);
           _camTargetLook.set(...v.look);
+          if (isNarrow) {
+            const pullback = Math.min(1.45, 1 + (0.95 - viewportAspect) * 0.65);
+            _camTargetLook.y -= 0.25;
+            _camTargetPos.sub(_camTargetLook).multiplyScalar(pullback).add(_camTargetLook);
+          }
         }
 
         if (snapCameraNextRef.current) {
@@ -2731,19 +2753,51 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
     const onResize = () => {
       if (!container) return;
-      const w = container.clientWidth || 1280;
-      const h = container.clientHeight || 720;
-      camera.aspect = w / h;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      if (!w || !h) return;
+      viewportAspect = w / h;
+      const isPortrait = w < h;
+      const crossedOrientation = isPortrait !== prevIsPortrait;
+      prevIsPortrait = isPortrait;
+
+      camera.aspect = viewportAspect;
+      camera.fov = computeAdaptiveFov(viewportAspect);
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+
+      if (crossedOrientation) {
+        const preset = stateRef.current.cameraPreset;
+        const viewKey = preset === 'wide' || preset === 'arc' ? preset : 'stage';
+        const v = PRESET_VIEWS[viewKey];
+        _camTargetPos.set(...v.pos);
+        _camTargetLook.set(...v.look);
+        if (viewportAspect < 0.95) {
+          const pullback = Math.min(1.45, 1 + (0.95 - viewportAspect) * 0.65);
+          _camTargetLook.y -= 0.25;
+          _camTargetPos.sub(_camTargetLook).multiplyScalar(pullback).add(_camTargetLook);
+        }
+        camera.position.copy(_camTargetPos);
+        controls.target.copy(_camTargetLook);
+        cameraFollowActiveRef.current = true;
+        snapCameraNextRef.current = true;
+      }
+
+      if (!contextLost) {
+        controls.update();
+        renderer.render(scene, camera);
+      }
     };
     const ro = new ResizeObserver(onResize);
     ro.observe(container);
+    window.addEventListener('resize', onResize);
 
     return () => {
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       ro.disconnect();
+      window.removeEventListener('resize', onResize);
       controls.removeEventListener('start', onControlStart);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -2770,39 +2824,39 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       <div
         role="region"
         aria-label="Broadcast Stage"
-        className="w-full h-full flex flex-col items-center justify-center px-6 py-4 bg-gradient-to-b from-[#071535] via-[#0b1f4d] to-[#050d24] text-white select-none overflow-hidden"
+        className="w-full h-full flex flex-col items-center justify-center px-3 sm:px-6 py-4 bg-gradient-to-b from-[#071535] via-[#0b1f4d] to-[#050d24] text-white select-none overflow-y-auto"
       >
-        <div className="w-full max-w-4xl rounded-2xl border border-[#f5c451]/35 bg-[#09183a]/90 shadow-2xl p-5 flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-4">
-            <div className="flex items-center gap-4">
-              <div className="w-20 h-20 rounded-xl bg-slate-900 border border-amber-400/40 overflow-hidden flex items-center justify-center shrink-0">
+        <div className="w-full max-w-4xl rounded-2xl border border-[#f5c451]/35 bg-[#09183a]/90 shadow-2xl p-3.5 sm:p-5 flex flex-col gap-3 sm:gap-4 my-auto">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-white/10 pb-3 sm:pb-4">
+            <div className="flex items-center gap-3 sm:gap-4">
+              <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-xl bg-slate-900 border border-amber-400/40 overflow-hidden flex items-center justify-center shrink-0">
                 {photoUrl ? (
                   <img src={photoUrl} alt={player.name} className="w-full h-full object-cover object-top" />
                 ) : (
-                  <span className="text-xl font-black text-amber-300">{getPlayerInitials(player.name)}</span>
+                  <span className="text-lg sm:text-xl font-black text-amber-300">{getPlayerInitials(player.name)}</span>
                 )}
               </div>
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-amber-400">
+              <div className="min-w-0">
+                <div className="text-[11px] sm:text-xs font-bold uppercase tracking-widest text-amber-400">
                   Live Broadcast Stage · {roleFullLabel(player.role)}
                 </div>
-                <h2 className="text-2xl font-black tracking-tight text-white">{player.name}</h2>
+                <h2 className="text-lg sm:text-2xl font-black tracking-tight text-white truncate">{player.name}</h2>
                 <div className="text-xs text-slate-300 mt-0.5">
                   {player.country} · Base {formatCurrency(player.basePriceLakhs)}
                 </div>
               </div>
             </div>
-            <div className="text-right">
+            <div className="flex sm:flex-col items-baseline sm:items-end justify-between gap-2 text-left sm:text-right">
               <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                 {room.highestBidderTeamId ? 'Current Bid' : 'Opening Bid'}
               </div>
-              <div className="text-3xl font-black text-amber-300">{formatCurrency(bidVal)}</div>
-              <div className="text-xs font-bold mt-1" style={{ color: leaderTeam?.primaryColor || '#94a3b8' }}>
+              <div className="text-2xl sm:text-3xl font-black text-amber-300">{formatCurrency(bidVal)}</div>
+              <div className="text-xs font-bold sm:mt-1" style={{ color: leaderTeam?.primaryColor || '#94a3b8' }}>
                 {leaderTeam ? `Held by ${leaderTeam.shortName}` : 'Awaiting Opening Paddle'}
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {TEAM_IDS.map((tid) => {
               const team = FRANCHISES[tid];
               const state = room.teams[tid];

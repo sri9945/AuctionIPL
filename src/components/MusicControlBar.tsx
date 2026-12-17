@@ -60,7 +60,7 @@ export const MusicControlBar: React.FC<MusicControlBarProps> = ({ compactDark = 
 
   if (compactDark) {
     return (
-      <div className="inline-flex items-center gap-1 px-2 py-1 bg-[#0E2352] border border-[#2C4B88] rounded-md text-[11px] text-white shrink-0">
+      <div className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1 bg-[#0E2352] border border-[#2C4B88] rounded-md text-[11px] text-white shrink-0">
         <button
           type="button"
           onClick={togglePlay}

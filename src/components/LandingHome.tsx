@@ -144,7 +144,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
         />
-        <div className="relative bg-gradient-to-r from-[#051433]/96 via-[#072152]/86 to-[#051433]/72 px-5 sm:px-8 py-6 sm:py-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
+        <div className="relative bg-gradient-to-r from-[#051433]/96 via-[#072152]/86 to-[#051433]/72 px-4 sm:px-8 py-4 sm:py-8 flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-5">
           <div className="space-y-2 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#F5C451]">
               <span>2025 IPL Mega Auction</span>
@@ -162,11 +162,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <span className="text-white/85">1–10 Squad Rating</span>
             </div>
 
-            <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-balance leading-tight">
+            <h1 className="font-display text-xl sm:text-4xl font-extrabold tracking-tight text-balance leading-tight">
               Step Inside the Live 3D Franchise Auction Table
             </h1>
 
-            <p className="text-sm text-[#CBD5E1] leading-relaxed max-w-2xl">
+            <p className="hidden sm:block text-sm text-[#CBD5E1] leading-relaxed max-w-2xl">
               Command any IPL franchise across a free-orbit 3D auditorium with spring-lifted bidding paddles, real-time purse discipline, and post-auction squad grading.
             </p>
           </div>
@@ -381,7 +381,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedMode('solo')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 sm:py-2.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'solo'
                     ? 'bg-white text-[#0B3B8C] shadow-xs'
                     : 'text-[#475569] hover:text-[#0B1D3A]'
@@ -393,7 +393,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedMode('pass_play')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 sm:py-2.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'pass_play'
                     ? 'bg-white text-[#0B3B8C] shadow-xs'
                     : 'text-[#475569] hover:text-[#0B1D3A]'
@@ -405,7 +405,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedMode('online')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 sm:py-2.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'online'
                     ? 'bg-white text-[#0B3B8C] shadow-xs'
                     : 'text-[#475569] hover:text-[#0B1D3A]'
@@ -533,7 +533,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
           {/* Join Multiplayer Room by Code */}
           <div className="pt-4 border-t border-[#E6EDF8]">
             <form onSubmit={handleJoinSubmit} className="flex items-center gap-2">
-              <div className="relative flex-1">
+              <div className="relative flex-1 min-w-0">
                 <KeyRound className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"

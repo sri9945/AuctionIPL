@@ -14,7 +14,6 @@ import { PLAYER_BY_ID } from './data/players2025';
 import { FRANCHISES, TEAM_IDS } from './data/teams';
 import { FinalRatingsView } from './components/FinalRatingsView';
 import { LandingHome } from './components/LandingHome';
-import { LandscapeGate } from './components/LandscapeGate';
 import { LiveAuctionArena } from './components/LiveAuctionArena';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerInfoModal } from './components/PlayerInfoModal';
@@ -883,7 +882,6 @@ export default function App() {
       }`}
     >
       <OfflineIndicator />
-      <LandscapeGate />
 
       {!isLive3DFloor && (
         <TopBar
