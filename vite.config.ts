@@ -104,6 +104,7 @@ export default defineConfig(() => {
           if (fs.existsSync(indexHtml)) {
             fs.copyFileSync(indexHtml, notFoundHtml);
           }
+          fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
         },
       },
     ],

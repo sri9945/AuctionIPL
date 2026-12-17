@@ -70,9 +70,21 @@
           box.style.display = 'block';
         }
       };
+      var isUncompiledSource = function () {
+        return Boolean(document.querySelector('script[src*="/src/main.tsx"]'));
+      };
       window.addEventListener('error', function (e) {
-        if (!window.__APP_MOUNTED__ && e && e.message) showBootError(e.message);
-      });
+        if (window.__APP_MOUNTED__) return;
+        if (e && e.target && e.target.tagName === 'SCRIPT') {
+          if (isUncompiledSource() && location.hostname.indexOf('github.io') !== -1) {
+            showBootError('GitHub Pages is still serving uncompiled source files. Check that the GitHub Actions deploy workflow succeeded and set Repo Settings → Pages → Source to GitHub Actions.');
+          } else {
+            showBootError('Failed to load application script (' + (e.target.src || 'module') + '). Tap Clear Cache & Reload.');
+          }
+          return;
+        }
+        if (e && e.message) showBootError(e.message);
+      }, true);
       window.addEventListener('unhandledrejection', function (e) {
         if (!window.__APP_MOUNTED__) {
           var reason = e && e.reason ? (e.reason.message || String(e.reason)) : '';
@@ -81,7 +93,11 @@
       });
       setTimeout(function () {
         if (!window.__APP_MOUNTED__) {
-          showBootError('Loading is taking longer than expected. Your browser may have an old cached bundle or uncompiled script.');
+          if (isUncompiledSource() && location.hostname.indexOf('github.io') !== -1) {
+            showBootError('GitHub Pages is still serving uncompiled source files. Check that the GitHub Actions deploy workflow succeeded and set Repo Settings → Pages → Source to GitHub Actions.');
+          } else {
+            showBootError('Loading is taking longer than expected. Your browser may have an old cached bundle or slow connection.');
+          }
         }
       }, 9000);
     </script>
