@@ -8,7 +8,7 @@ service cloud.firestore {
 
     // --- Primitive Helpers ---
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidRoomCode(code) {
@@ -55,44 +55,36 @@ service cloud.firestore {
         data.bestSquadRating is number && data.bestSquadRating >= 0 && data.bestSquadRating <= 10;
     }
 
-    function isValidTeamEntry(team) {
-      return team is map &&
-        team.keys().hasAll(['purseLakhs', 'rtmLeft', 'ownerUid', 'ownerName', 'isBot', 'squad']) &&
-        team.keys().hasOnly(['purseLakhs', 'rtmLeft', 'ownerUid', 'ownerName', 'isBot', 'squad']) &&
-        team.purseLakhs is int && team.purseLakhs >= 0 && team.purseLakhs <= 15000 &&
-        team.rtmLeft is int && team.rtmLeft >= 0 && team.rtmLeft <= 6 &&
-        team.ownerUid is string && team.ownerUid.size() <= 128 &&
-        team.ownerName is string && team.ownerName.size() <= 64 &&
-        team.isBot is bool &&
-        team.squad is list && team.squad.size() <= 25 &&
-        (team.squad.size() == 0 || (team.squad[0] is string && team.squad[0].size() <= 32));
+    function isValidTeamEntry(t, tk) {
+      return t is map &&
+        t.keys().hasOnly(tk) &&
+        t.purseLakhs is int &&
+        t.rtmLeft is int &&
+        t.ownerUid is string && t.ownerUid.size() <= 128 &&
+        t.ownerName is string && t.ownerName.size() <= 64 &&
+        t.isBot is bool &&
+        t.squad is list && t.squad.size() <= 25;
     }
 
     function isValidTeamsMap(teams) {
+      let tk = ['purseLakhs', 'rtmLeft', 'ownerUid', 'ownerName', 'isBot', 'squad'];
       return teams is map &&
-        teams.keys().hasAll(['CSK', 'MI', 'RCB', 'KKR', 'SRH', 'RR', 'DC', 'PBKS', 'GT', 'LSG']) &&
+        teams.keys().size() == 10 &&
         teams.keys().hasOnly(['CSK', 'MI', 'RCB', 'KKR', 'SRH', 'RR', 'DC', 'PBKS', 'GT', 'LSG']) &&
-        isValidTeamEntry(teams.CSK) &&
-        isValidTeamEntry(teams.MI) &&
-        isValidTeamEntry(teams.RCB) &&
-        isValidTeamEntry(teams.KKR) &&
-        isValidTeamEntry(teams.SRH) &&
-        isValidTeamEntry(teams.RR) &&
-        isValidTeamEntry(teams.DC) &&
-        isValidTeamEntry(teams.PBKS) &&
-        isValidTeamEntry(teams.GT) &&
-        isValidTeamEntry(teams.LSG);
+        isValidTeamEntry(teams.CSK, tk) &&
+        isValidTeamEntry(teams.MI, tk) &&
+        isValidTeamEntry(teams.RCB, tk) &&
+        isValidTeamEntry(teams.KKR, tk) &&
+        isValidTeamEntry(teams.SRH, tk) &&
+        isValidTeamEntry(teams.RR, tk) &&
+        isValidTeamEntry(teams.DC, tk) &&
+        isValidTeamEntry(teams.PBKS, tk) &&
+        isValidTeamEntry(teams.GT, tk) &&
+        isValidTeamEntry(teams.LSG, tk);
     }
 
-    function isValidRoom(data) {
-      return data.keys().hasAll([
-          'roomCode', 'createdByUid', 'hostUid', 'mode', 'auctionStyle', 'setupMode',
-          'status', 'phase', 'timerSeconds', 'timerEndsAtMs', 'queueSeed', 'queueIndex',
-          'currentPlayerId', 'currentSetCode', 'currentBidLakhs', 'highestBidderTeamId',
-          'highestBidderUid', 'bidSeq', 'rtmCandidateTeamId', 'rtmOriginalBidLakhs',
-          'rtmMatched', 'acceleratedUnlocked', 'passedTeamIds', 'unsoldIds', 'teams',
-          'createdAt', 'updatedAt'
-        ]) &&
+    function isValidRoomBase(data) {
+      return data.keys().size() == 27 &&
         data.keys().hasOnly([
           'roomCode', 'createdByUid', 'hostUid', 'mode', 'auctionStyle', 'setupMode',
           'status', 'phase', 'timerSeconds', 'timerEndsAtMs', 'queueSeed', 'queueIndex',
@@ -126,8 +118,16 @@ service cloud.firestore {
         data.passedTeamIds is list && data.passedTeamIds.size() <= 10 &&
         (data.passedTeamIds.size() == 0 || (data.passedTeamIds[0] is string && data.passedTeamIds[0].size() <= 8)) &&
         data.unsoldIds is list && data.unsoldIds.size() <= 200 &&
-        (data.unsoldIds.size() == 0 || (data.unsoldIds[0] is string && data.unsoldIds[0].size() <= 16)) &&
-        isValidTeamsMap(data.teams);
+        (data.unsoldIds.size() == 0 || (data.unsoldIds[0] is string && data.unsoldIds[0].size() <= 16));
+    }
+
+    function isValidRoom(data) {
+      return isValidRoomBase(data) && isValidTeamsMap(data.teams);
+    }
+
+    function isValidRoomUpdate(data, prev) {
+      return isValidRoomBase(data) &&
+        (!('teams' in data.diff(prev).affectedKeys()) || isValidTeamsMap(data.teams));
     }
 
     function isValidParticipant(data) {
@@ -188,7 +188,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidRoomCode(roomCode) &&
-        isValidRoom(incoming()) &&
+        isValidRoomUpdate(incoming(), existing()) &&
         existing().status != 'completed' &&
         incoming().roomCode == existing().roomCode &&
         incoming().createdByUid == existing().createdByUid &&

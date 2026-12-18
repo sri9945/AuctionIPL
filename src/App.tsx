@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { auth, db, firebaseAvailable, googleProvider } from './firebase';
 import { PLAYER_BY_ID } from './data/players2025';
@@ -199,7 +200,11 @@ export default function App() {
     );
 
     const partPath = `rooms/${activeRoomCode}/participants`;
-    const partQuery = query(collection(db, 'rooms', activeRoomCode, 'participants'), limit(25));
+    const partQuery = query(
+      collection(db, 'rooms', activeRoomCode, 'participants'),
+      where('roomCode', '==', activeRoomCode),
+      limit(25)
+    );
     const unsubParts = onSnapshot(
       partQuery,
       (snap) => {
