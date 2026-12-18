@@ -8,6 +8,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { TEAM_IDS } from '../data/teams';
@@ -30,7 +31,14 @@ import {
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrors';
 import { generateRoomCode } from '../utils/formatters';
 
-export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
+const ensuredProfileCache = new Map<string, UserProfileDoc>();
+const inFlightBidGuards = new Set<string>();
+
+export async function ensureUserProfile(user: User, forceRefresh = false): Promise<UserProfileDoc> {
+  if (!forceRefresh && ensuredProfileCache.has(user.uid)) {
+    return ensuredProfileCache.get(user.uid)!;
+  }
+
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
@@ -51,16 +59,24 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
         updatedAt: serverTimestamp(),
       };
       await setDoc(ref, profile);
+      ensuredProfileCache.set(user.uid, profile);
       return profile;
     }
 
     const existing = snap.data() as UserProfileDoc;
-    await updateDoc(ref, {
-      displayName,
-      photoURL,
-      updatedAt: serverTimestamp(),
-    });
-    return { ...existing, displayName, photoURL };
+    const merged: UserProfileDoc = { ...existing, displayName, photoURL };
+    ensuredProfileCache.set(user.uid, merged);
+
+    // Only issue a write when display metadata actually drifted
+    if (existing.displayName !== displayName || (existing.photoURL || '') !== photoURL) {
+      updateDoc(ref, {
+        displayName,
+        photoURL,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+
+    return merged;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -72,6 +88,14 @@ export async function updateUserActiveRoom(
   activeTeamId: string
 ): Promise<void> {
   const path = `users/${uid}`;
+  const cached = ensuredProfileCache.get(uid);
+  if (cached) {
+    ensuredProfileCache.set(uid, {
+      ...cached,
+      activeRoomCode: activeRoomCode.slice(0, 6),
+      activeTeamId: activeTeamId.slice(0, 8),
+    });
+  }
   try {
     await updateDoc(doc(db, 'users', uid), {
       activeRoomCode: activeRoomCode.slice(0, 6),
@@ -109,11 +133,11 @@ export async function createMultiplayerRoom(params: {
   auctionStyle: AuctionStyle;
   setupMode: SetupMode;
   chosenTeamId: TeamId;
+  startImmediately?: boolean;
 }): Promise<string> {
-  const { hostUser, mode, auctionStyle, setupMode, chosenTeamId } = params;
+  const { hostUser, mode, auctionStyle, setupMode, chosenTeamId, startImmediately = false } = params;
   const roomCode = generateRoomCode();
   const roomPath = `rooms/${roomCode}`;
-  const partPath = `rooms/${roomCode}/participants/${hostUser.uid}`;
 
   const queueSeed = Math.floor(Math.random() * 899999) + 100000;
   const queue = buildAuctionQueue(setupMode, queueSeed);
@@ -129,6 +153,9 @@ export async function createMultiplayerRoom(params: {
     isBot: false,
   };
 
+  const nowMs = Date.now();
+  const goLiveNow = mode === 'solo' && startImmediately;
+
   const roomDoc: AuctionRoomDoc = {
     roomCode,
     createdByUid: hostUser.uid,
@@ -136,10 +163,10 @@ export async function createMultiplayerRoom(params: {
     mode,
     auctionStyle,
     setupMode,
-    status: 'lobby',
-    phase: 'waiting',
+    status: goLiveNow ? 'live' : 'lobby',
+    phase: goLiveNow ? 'bidding' : 'waiting',
     timerSeconds,
-    timerEndsAtMs: 0,
+    timerEndsAtMs: goLiveNow ? nowMs + timerSeconds * 1000 : 0,
     queueSeed,
     queueIndex: 0,
     currentPlayerId: firstPlayer ? firstPlayer.id : '',
@@ -159,13 +186,6 @@ export async function createMultiplayerRoom(params: {
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, 'rooms', roomCode), roomDoc);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, roomPath);
-  }
-
-  const nowMs = Date.now();
   const participantDoc: RoomParticipantDoc = {
     uid: hostUser.uid,
     roomCode,
@@ -178,14 +198,21 @@ export async function createMultiplayerRoom(params: {
     updatedAt: serverTimestamp(),
   };
 
+  // Single atomic round-trip for both room & host participant registration
   try {
-    await setDoc(doc(db, 'rooms', roomCode, 'participants', hostUser.uid), participantDoc);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'rooms', roomCode), roomDoc);
+    batch.set(doc(db, 'rooms', roomCode, 'participants', hostUser.uid), participantDoc);
+    await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, partPath);
+    handleFirestoreError(err, OperationType.CREATE, roomPath);
   }
 
-  await ensureUserProfile(hostUser);
-  await updateUserActiveRoom(hostUser.uid, roomCode, chosenTeamId);
+  // Non-blocking profile sync in background so caller enters the 3D Arena immediately
+  void ensureUserProfile(hostUser)
+    .then(() => updateUserActiveRoom(hostUser.uid, roomCode, chosenTeamId))
+    .catch(() => {});
+
   return roomCode;
 }
 
@@ -198,9 +225,11 @@ export async function joinMultiplayerRoom(params: {
   const partRef = doc(db, 'rooms', code, 'participants', params.user.uid);
   const displayName = (params.user.displayName || 'Manager').slice(0, 64);
 
+  // Parallel fetch of room & existing participant state in 1 round-trip
   let snap;
+  let existingPart;
   try {
-    snap = await getDoc(roomRef);
+    [snap, existingPart] = await Promise.all([getDoc(roomRef), getDoc(partRef)]);
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `rooms/${code}`);
   }
@@ -210,11 +239,8 @@ export async function joinMultiplayerRoom(params: {
   }
 
   const room = snap.data() as AuctionRoomDoc;
-  if (room.status === 'completed') {
-    // Allow viewing completed room via participant registration, or handle read-only
-  }
 
-  // Check if user previously owned a franchise in this room (Reconnection!)
+  // Check if user previously owned a franchise in this room (Reconnection)
   let reclaimedTeamId: TeamId | '' = '';
   for (const tid of TEAM_IDS) {
     if (room.teams[tid]?.ownerUid === params.user.uid) {
@@ -224,67 +250,69 @@ export async function joinMultiplayerRoom(params: {
   }
 
   const nowMs = Date.now();
-  let existingPart;
-  try {
-    existingPart = await getDoc(partRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `rooms/${code}/participants/${params.user.uid}`);
-  }
-
-  try {
-    if (!existingPart.exists()) {
-      const part: RoomParticipantDoc = {
-        uid: params.user.uid,
-        roomCode: code,
-        displayName,
-        teamId: reclaimedTeamId,
-        isOnline: true,
-        joinedAtMs: nowMs,
-        lastSeenMs: nowMs,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(partRef, part);
-    } else {
-      await updateDoc(partRef, {
-        displayName,
-        teamId: reclaimedTeamId || existingPart.data().teamId || '',
-        isOnline: true,
-        lastSeenMs: nowMs,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `rooms/${code}/participants/${params.user.uid}`);
-  }
-
-  // Reclaim team from temporary bot if auction is still active
-  if (reclaimedTeamId && room.status !== 'completed') {
+  const partWritePromise = (async () => {
     try {
-      await runTransaction(db, async (tx) => {
-        const freshSnap = await tx.get(roomRef);
-        if (!freshSnap.exists()) return;
-        const fresh = freshSnap.data() as AuctionRoomDoc;
-        if (fresh.status === 'completed') return;
-        const updatedTeams = { ...fresh.teams };
-        updatedTeams[reclaimedTeamId as TeamId] = {
-          ...updatedTeams[reclaimedTeamId as TeamId],
-          ownerUid: params.user.uid,
-          ownerName: displayName,
-          isBot: false,
+      if (!existingPart.exists()) {
+        const part: RoomParticipantDoc = {
+          uid: params.user.uid,
+          roomCode: code,
+          displayName,
+          teamId: reclaimedTeamId,
+          isOnline: true,
+          joinedAtMs: nowMs,
+          lastSeenMs: nowMs,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         };
-        tx.update(roomRef, {
-          teams: updatedTeams,
+        await setDoc(partRef, part);
+      } else {
+        await updateDoc(partRef, {
+          displayName,
+          teamId: reclaimedTeamId || existingPart.data().teamId || '',
+          isOnline: true,
+          lastSeenMs: nowMs,
           updatedAt: serverTimestamp(),
         });
-      });
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `rooms/${code}`);
+      handleFirestoreError(err, OperationType.WRITE, `rooms/${code}/participants/${params.user.uid}`);
     }
-  }
+  })();
 
-  await ensureUserProfile(params.user);
-  await updateUserActiveRoom(params.user.uid, code, reclaimedTeamId);
+  const reclaimPromise =
+    reclaimedTeamId && room.status !== 'completed'
+      ? (async () => {
+          try {
+            await runTransaction(db, async (tx) => {
+              const freshSnap = await tx.get(roomRef);
+              if (!freshSnap.exists()) return;
+              const fresh = freshSnap.data() as AuctionRoomDoc;
+              if (fresh.status === 'completed') return;
+              const updatedTeams = { ...fresh.teams };
+              updatedTeams[reclaimedTeamId as TeamId] = {
+                ...updatedTeams[reclaimedTeamId as TeamId],
+                ownerUid: params.user.uid,
+                ownerName: displayName,
+                isBot: false,
+              };
+              tx.update(roomRef, {
+                teams: updatedTeams,
+                updatedAt: serverTimestamp(),
+              });
+            });
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, `rooms/${code}`);
+          }
+        })()
+      : Promise.resolve();
+
+  await Promise.all([partWritePromise, reclaimPromise]);
+
+  // Background user profile metadata sync
+  void ensureUserProfile(params.user)
+    .then(() => updateUserActiveRoom(params.user.uid, code, reclaimedTeamId))
+    .catch(() => {});
+
   return { room, reclaimedTeamId };
 }
 
@@ -300,7 +328,7 @@ export async function claimFranchiseInRoom(params: {
 
   try {
     await runTransaction(db, async (tx) => {
-      const snap = await tx.get(roomRef);
+      const [snap, partSnap] = await Promise.all([tx.get(roomRef), tx.get(partRef)]);
       if (!snap.exists()) throw new Error('Room not found');
       const room = snap.data() as AuctionRoomDoc;
       if (room.status === 'completed') throw new Error('Auction already completed');
@@ -311,7 +339,6 @@ export async function claimFranchiseInRoom(params: {
       }
 
       const updatedTeams = { ...room.teams };
-      // Release any previously held team by this user
       for (const tid of TEAM_IDS) {
         if (updatedTeams[tid].ownerUid === uid && tid !== newTeamId) {
           updatedTeams[tid] = {
@@ -334,15 +361,18 @@ export async function claimFranchiseInRoom(params: {
         teams: updatedTeams,
         updatedAt: serverTimestamp(),
       });
+
+      if (partSnap.exists()) {
+        tx.update(partRef, {
+          teamId: newTeamId,
+          isOnline: true,
+          lastSeenMs: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
 
-    await updateDoc(partRef, {
-      teamId: newTeamId,
-      isOnline: true,
-      lastSeenMs: Date.now(),
-      updatedAt: serverTimestamp(),
-    });
-    await updateUserActiveRoom(uid, roomCode, newTeamId);
+    void updateUserActiveRoom(uid, roomCode, newTeamId).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `rooms/${roomCode}`);
   }
@@ -356,6 +386,10 @@ export async function placeHumanBidInRoom(params: {
   customJumpLakhs?: number;
 }): Promise<void> {
   const { roomCode, teamId, uid, player, customJumpLakhs } = params;
+  const guardKey = `${roomCode}:${teamId}:${player.id}`;
+  if (inFlightBidGuards.has(guardKey)) return;
+  inFlightBidGuards.add(guardKey);
+
   const roomRef = doc(db, 'rooms', roomCode);
 
   try {
@@ -372,7 +406,10 @@ export async function placeHumanBidInRoom(params: {
 
       const baseNext = getNextBidLakhs(room, player);
       const targetBid = customJumpLakhs
-        ? Math.max(baseNext, (room.highestBidderTeamId ? room.currentBidLakhs : player.basePriceLakhs) + customJumpLakhs)
+        ? Math.max(
+            baseNext,
+            (room.highestBidderTeamId ? room.currentBidLakhs : player.basePriceLakhs) + customJumpLakhs
+          )
         : baseNext;
 
       if (!canTeamBid(team, player, targetBid)) return;
@@ -392,6 +429,8 @@ export async function placeHumanBidInRoom(params: {
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `rooms/${roomCode}`);
+  } finally {
+    inFlightBidGuards.delete(guardKey);
   }
 }
 
@@ -449,8 +488,6 @@ export async function leaveRoomWithHostMigration(params: {
         const fresh = snap.data() as AuctionRoomDoc;
         if (fresh.status === 'completed') return;
 
-        // Keep ownerUid intact if live so player can reconnect, OR revert to bot temporarily while offline!
-        // Note: setting isBot: true while keeping ownerUid allows bot takeover immediately AND reconnection!
         const updatedTeams = { ...fresh.teams };
         for (const tid of TEAM_IDS) {
           if (updatedTeams[tid].ownerUid === uid) {
@@ -472,17 +509,16 @@ export async function leaveRoomWithHostMigration(params: {
     }
   }
 
-  try {
-    await deleteDoc(doc(db, 'rooms', room.roomCode, 'participants', uid));
-  } catch (err) {
-    handleFirestoreError(
-      err,
-      OperationType.DELETE,
-      `rooms/${room.roomCode}/participants/${uid}`
-    );
-  }
-
-  await updateUserActiveRoom(uid, '', '');
+  await Promise.all([
+    deleteDoc(doc(db, 'rooms', room.roomCode, 'participants', uid)).catch((err) => {
+      handleFirestoreError(
+        err,
+        OperationType.DELETE,
+        `rooms/${room.roomCode}/participants/${uid}`
+      );
+    }),
+    updateUserActiveRoom(uid, '', '').catch(() => {}),
+  ]);
 }
 
 export async function sendParticipantHeartbeat(params: {

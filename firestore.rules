@@ -182,7 +182,10 @@ service cloud.firestore {
         incoming().roomCode == roomCode &&
         incoming().createdByUid == request.auth.uid &&
         incoming().hostUid == request.auth.uid &&
-        incoming().status == 'lobby' &&
+        (
+          incoming().status == 'lobby' ||
+          (incoming().mode == 'solo' && incoming().status == 'live' && incoming().phase == 'bidding')
+        ) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
@@ -244,9 +247,12 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
           isValidRoomCode(roomCode) &&
           isValidId(participantId) &&
-          participantId == request.auth.uid &&
-          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
-          isValidParticipant(incoming()) &&
+        participantId == request.auth.uid &&
+        (
+          exists(/databases/$(database)/documents/rooms/$(roomCode)) ||
+          existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
+        ) &&
+        isValidParticipant(incoming()) &&
           incoming().uid == request.auth.uid &&
           incoming().roomCode == roomCode &&
           incoming().createdAt == request.time &&

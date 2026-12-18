@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Users, Wallet, X } from 'lucide-react';
+import { Box, Search, Users, Wallet, X } from 'lucide-react';
 import { PLAYER_BY_ID, PLAYERS_2025 } from '../data/players2025';
 import { FRANCHISES, MAX_OVERSEAS, MAX_SQUAD_SIZE, SET_METADATA, TEAM_IDS } from '../data/teams';
 import { AuctionPlayer, AuctionRoomDoc, TeamId } from '../types/auction';
@@ -16,6 +16,7 @@ interface AuctionHubModalProps {
   room: AuctionRoomDoc;
   myTeamId: TeamId | '';
   onClose: () => void;
+  onOpenStudio?: () => void;
   onClaimTeam: (teamId: TeamId) => void;
   onInspectPlayer: (player: AuctionPlayer, teamId?: TeamId, priceLakhs?: number) => void;
 }
@@ -43,6 +44,7 @@ export const AuctionHubModal: React.FC<AuctionHubModalProps> = ({
   room,
   myTeamId,
   onClose,
+  onOpenStudio,
   onClaimTeam,
   onInspectPlayer,
 }) => {
@@ -140,15 +142,30 @@ export const AuctionHubModal: React.FC<AuctionHubModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Auction Hub"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#122D65] border border-[#3B64B0] text-xs font-bold text-white hover:bg-[#1B4291] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-            <span>Back</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenStudio && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenStudio();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0F2659] border border-[#D4AF37]/40 text-xs font-bold text-[#F5C451] hover:bg-[#17367A] cursor-pointer"
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>3D Models</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Auction Hub"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#122D65] border border-[#3B64B0] text-xs font-bold text-white hover:bg-[#1B4291] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+          </div>
         </div>
 
         {/* TAB 1: PLAYER LIST (Name, Batting, Bowling, Base, Sold At, Sold To) */}

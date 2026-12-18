@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Box,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -18,6 +19,11 @@ import {
 } from 'lucide-react';
 import { PLAYER_BY_ID } from '../data/players2025';
 import { FRANCHISES, MAX_OVERSEAS, MAX_SQUAD_SIZE, SET_METADATA, TEAM_IDS } from '../data/teams';
+import {
+  loadStudioSlotsConfig,
+  StudioModelSlot,
+  StudioSlotsState,
+} from '../three/gltfAssetLoader';
 import {
   AuctionPlayer,
   AuctionRoomDoc,
@@ -38,6 +44,7 @@ import { AuctionResultCard } from './AuctionResultCard';
 import { AuctionRoom3D, CameraPreset } from './AuctionRoom3D';
 import { MusicControlBar } from './MusicControlBar';
 import { PlayerPortrait } from './PlayerPortrait';
+import { StudioModelsModal } from './StudioModelsModal';
 
 interface LiveAuctionArenaProps {
   room: AuctionRoomDoc;
@@ -94,6 +101,10 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
   const [hubOpen, setHubOpen] = useState(false);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>('players');
   const [inspectedTeamId, setInspectedTeamId] = useState<TeamId | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioSlots, setStudioSlots] = useState<StudioSlotsState>(() => loadStudioSlotsConfig());
+  const [detectedClips, setDetectedClips] = useState<Partial<Record<StudioModelSlot, string[]>>>({});
+  const [slotErrors, setSlotErrors] = useState<Partial<Record<StudioModelSlot, string>>>({});
 
   const queue = useMemo(
     () => buildAuctionQueue(room.setupMode, room.queueSeed),
@@ -216,6 +227,19 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
         remainingMs={remainingMs}
         cameraPreset={cameraPreset}
         presetTriggerSeq={presetTriggerSeq}
+        studioSlots={studioSlots}
+        onSlotAnimationsDetected={(slot, clipNames) => {
+          setDetectedClips((prev) => ({ ...prev, [slot]: clipNames }));
+          setSlotErrors((prev) => {
+            if (!prev[slot]) return prev;
+            const copy = { ...prev };
+            delete copy[slot];
+            return copy;
+          });
+        }}
+        onSlotLoadError={(slot, msg) => {
+          setSlotErrors((prev) => ({ ...prev, [slot]: msg }));
+        }}
         onSelectTeamDesk={handle3DDeskClick}
       />
 
@@ -285,6 +309,17 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
           >
             <Users className="w-3 h-3 text-[#93C5FD]" />
             <span>Pool</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStudioOpen(true)}
+            title="3D Broadcast Stage Models (.glb / .gltf)"
+            aria-label="Open 3D Model Studio"
+            className="hidden md:inline-flex items-center gap-1 px-2 py-1 bg-[#0E2352] border border-[#D4AF37]/40 text-[#FDE68A] text-[11px] font-semibold rounded-md hover:bg-[#173573] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Box className="w-3 h-3 text-[#F5C451]" />
+            <span className="hidden xl:inline">3D Studio</span>
           </button>
 
           {isHost && (
@@ -776,8 +811,19 @@ export const LiveAuctionArena: React.FC<LiveAuctionArenaProps> = ({
         room={room}
         myTeamId={myTeamId}
         onClose={() => setHubOpen(false)}
+        onOpenStudio={() => setStudioOpen(true)}
         onClaimTeam={onClaimTeam}
         onInspectPlayer={onInspectPlayer}
+      />
+
+      {/* CUSTOM .GLB / .GLTF STAGE MODEL STUDIO */}
+      <StudioModelsModal
+        open={studioOpen}
+        slots={studioSlots}
+        detectedClips={detectedClips}
+        slotErrors={slotErrors}
+        onUpdateSlots={setStudioSlots}
+        onClose={() => setStudioOpen(false)}
       />
     </div>
   );

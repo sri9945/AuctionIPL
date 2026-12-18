@@ -2,7 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { FRANCHISES, TEAM_IDS } from '../data/teams';
+import {
+  LoadedGltfAsset,
+  loadGltfForSlot,
+  StudioModelSlot,
+  StudioSlotsState,
+} from '../three/gltfAssetLoader';
 import { AuctionPlayer, AuctionRoomDoc, TeamId } from '../types/auction';
 import { getTeamCounts } from '../utils/auctionEngine';
 import { formatCurrency, roleFullLabel } from '../utils/formatters';
@@ -18,12 +28,17 @@ interface AuctionRoom3DProps {
   remainingMs: number;
   cameraPreset: CameraPreset;
   presetTriggerSeq: number;
+  studioSlots?: StudioSlotsState;
+  onSlotAnimationsDetected?: (slot: StudioModelSlot, clipNames: string[]) => void;
+  onSlotLoadError?: (slot: StudioModelSlot, message: string) => void;
   onSelectTeamDesk: (teamId: TeamId) => void;
 }
 
 interface DeskEntry {
   teamId: TeamId;
+  theta: number;
   group: THREE.Group;
+  leadBidderRoot: THREE.Group;
   shoulderPivot: THREE.Group;
   elbowPivot: THREE.Group;
   screenCanvas: HTMLCanvasElement;
@@ -43,6 +58,10 @@ interface DeskEntry {
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
 const _dummyObj = new THREE.Object3D();
+const _tmpColor = new THREE.Color();
+const _goldHexColor = new THREE.Color('#F5C451');
+const _primaryConfettiColor = new THREE.Color('#0B3B8C');
+const _accentConfettiColor = new THREE.Color('#FFFFFF');
 
 const PRESET_VIEWS: Record<
   'stage' | 'wide' | 'arc',
@@ -299,6 +318,9 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
   remainingMs,
   cameraPreset,
   presetTriggerSeq,
+  studioSlots,
+  onSlotAnimationsDetected,
+  onSlotLoadError,
   onSelectTeamDesk,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -314,8 +336,20 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
   });
   stateRef.current = { room, player, myTeamId, inspectedTeamId, remainingMs, cameraPreset };
 
-  const callbacksRef = useRef({ onSelectTeamDesk });
-  callbacksRef.current = { onSelectTeamDesk };
+  const callbacksRef = useRef({
+    onSelectTeamDesk,
+    onSlotAnimationsDetected,
+    onSlotLoadError,
+  });
+  callbacksRef.current = {
+    onSelectTeamDesk,
+    onSlotAnimationsDetected,
+    onSlotLoadError,
+  };
+
+  const studioSlotSyncRef = useRef<(nextSlots?: StudioSlotsState) => void>(() => {});
+  const latestSlotsRef = useRef<StudioSlotsState | undefined>(studioSlots);
+  latestSlotsRef.current = studioSlots;
 
   const loadedImgRef = useRef<{ url: string; img: HTMLImageElement | null }>({
     url: '',
@@ -643,11 +677,28 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
     const marbleFloor = new THREE.Mesh(
       track(new THREE.CylinderGeometry(32, 32, 0.24, 64)),
-      track(new THREE.MeshStandardMaterial({ color: 0x06173a, roughness: 0.3, metalness: 0.22 }))
+      track(
+        new THREE.MeshPhysicalMaterial({
+          color: 0x06173a,
+          roughness: 0.16,
+          metalness: 0.28,
+          clearcoat: 0.75,
+          clearcoatRoughness: 0.14,
+          reflectivity: 0.9,
+        })
+      )
     );
     marbleFloor.position.y = -0.12;
     marbleFloor.receiveShadow = true;
     scene.add(marbleFloor);
+
+    const floorGoldRim = new THREE.Mesh(
+      track(new THREE.TorusGeometry(13.66, 0.045, 10, 80)),
+      brushedGoldMat
+    );
+    floorGoldRim.rotation.x = Math.PI / 2;
+    floorGoldRim.position.y = 0.04;
+    scene.add(floorGoldRim);
 
     const stageCarpet = new THREE.Mesh(
       track(new THREE.CylinderGeometry(13.6, 13.6, 0.04, 64)),
@@ -877,6 +928,9 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     });
 
     // Twin Illuminated IPL Championship Trophy Plinths Flanking the Dais
+    const trophyCups: THREE.Mesh[] = [];
+    const proceduralTrophyPlinths: THREE.Group[] = [];
+    const trophyCustomMountGroups: THREE.Group[] = [];
     const trophyProfile = [
       new THREE.Vector2(0.0, 0),
       new THREE.Vector2(0.19, 0),
@@ -888,7 +942,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       new THREE.Vector2(0.21, 0.8),
       new THREE.Vector2(0.0, 0.62),
     ];
-    const trophyCupGeo = track(new THREE.LatheGeometry(trophyProfile, 24));
+    const trophyCupGeo = track(new THREE.LatheGeometry(trophyProfile, 28));
     [-3.7, 3.7].forEach((tx) => {
       const plinth = new THREE.Group();
       plinth.position.set(tx, 0.04, -2.05);
@@ -912,7 +966,13 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       const cup = new THREE.Mesh(trophyCupGeo, brushedGoldMat);
       cup.position.y = 1.19;
       cup.castShadow = true;
+      trophyCups.push(cup);
       plinth.add(cup);
+
+      const customMount = new THREE.Group();
+      customMount.position.y = 1.19;
+      trophyCustomMountGroups.push(customMount);
+      plinth.add(customMount);
 
       const auraRing = new THREE.Mesh(
         track(new THREE.RingGeometry(0.45, 0.62, 28)),
@@ -922,6 +982,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       auraRing.position.y = 0.015;
       plinth.add(auraRing);
 
+      proceduralTrophyPlinths.push(plinth);
       scene.add(plinth);
     });
 
@@ -941,7 +1002,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     vipInst.computeBoundingSphere();
     scene.add(vipInst);
 
-    // AutoCAD Space-Frame Overhead Broadcast Lighting Truss + Warren Struts + 12 Spot Cans
+    // AutoCAD Space-Frame Overhead Broadcast Lighting Truss + Warren Struts + 12 Spot Cans + Volumetric Beams
     const trussGroup = new THREE.Group();
     trussGroup.position.set(0, 7.2, -0.5);
     scene.add(trussGroup);
@@ -986,17 +1047,51 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
     const canGeo = track(new THREE.CylinderGeometry(0.12, 0.16, 0.34, 12));
     const canInst = new THREE.InstancedMesh(canGeo, darkMetalMat, 12);
+    const spotLensGeo = track(new THREE.CircleGeometry(0.14, 14));
+    const spotLensMat = track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+    const spotLensInst = new THREE.InstancedMesh(spotLensGeo, spotLensMat, 12);
+    const trussBeamMat = track(
+      new THREE.MeshBasicMaterial({
+        color: 0xffe599,
+        transparent: true,
+        opacity: 0.045,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+    );
+    const trussBeamGeo = track(new THREE.CylinderGeometry(0.14, 1.35, 6.2, 16, 1, true));
+    trussBeamGeo.translate(0, -3.1, 0);
+
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      _dummyObj.position.set(Math.cos(a) * 8.15, -0.26, Math.sin(a) * 8.15);
+      const cx = Math.cos(a) * 8.15;
+      const cz = Math.sin(a) * 8.15;
+      _dummyObj.position.set(cx, -0.26, cz);
       _dummyObj.lookAt(0, -6.0, -1.2);
       _dummyObj.rotateX(Math.PI / 2);
       _dummyObj.scale.set(1, 1, 1);
       _dummyObj.updateMatrix();
       canInst.setMatrixAt(i, _dummyObj.matrix);
+
+      _dummyObj.position.set(cx, -0.41, cz);
+      _dummyObj.lookAt(0, 0.8, -1.2);
+      _dummyObj.scale.set(1, 1, 1);
+      _dummyObj.updateMatrix();
+      spotLensInst.setMatrixAt(i, _dummyObj.matrix);
+
+      if (i % 3 === 0) {
+        const beam = new THREE.Mesh(trussBeamGeo, trussBeamMat);
+        beam.position.set(cx, -0.35, cz);
+        beam.lookAt(0, 0.9, -1.5);
+        beam.rotateX(-Math.PI / 2);
+        trussGroup.add(beam);
+      }
     }
     canInst.computeBoundingSphere();
+    spotLensInst.computeBoundingSphere();
     trussGroup.add(canInst);
+    trussGroup.add(spotLensInst);
 
     // 4. Sculpted Central Auctioneer Dais, Chamfered Lectern, Carafe, Mics & Gavel
     const podiumGroup = new THREE.Group();
@@ -1237,6 +1332,16 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       torso.castShadow = true;
       root.add(torso);
 
+      // Tailored Rounded Shoulder Caps for seamless arm articulation
+      [-(topRad * 0.96), topRad * 0.96].forEach((sx) => {
+        const shCap = new THREE.Mesh(
+          track(new THREE.SphereGeometry((isFemale ? 0.056 : 0.068) * s, 10, 10)),
+          opts.coatMat
+        );
+        shCap.position.set(sx, baseY + 0.48 * s, 0);
+        root.add(shCap);
+      });
+
       const shirtFront = new THREE.Mesh(
         track(new THREE.BoxGeometry((isFemale ? 0.1 : 0.12) * s, 0.24 * s, 0.05 * s)),
         shirtMat
@@ -1252,6 +1357,14 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         tie.position.set(0, baseY + 0.34 * s, 0.165 * s);
         root.add(tie);
       }
+
+      // Gold Pin / Pocket Square accent on left lapel
+      const lapelPin = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.035 * s, 0.018 * s, 0.015 * s)),
+        brushedGoldMat
+      );
+      lapelPin.position.set(0.088 * s, baseY + 0.41 * s, (isFemale ? 0.148 : 0.172) * s);
+      root.add(lapelPin);
 
       // Neck (slimmer for female rig)
       const neck = new THREE.Mesh(
@@ -1402,6 +1515,16 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     });
     auctioneerRig.root.position.set(0, 0.48, 0.05);
     podiumGroup.add(auctioneerRig.root);
+
+    // Custom GLB Mount Point for Auctioneer Slot (hides procedural rig cleanly when active)
+    const auctioneerCustomMount = new THREE.Group();
+    auctioneerCustomMount.position.set(0, 0.48, 0.05);
+    podiumGroup.add(auctioneerCustomMount);
+
+    // Optional Stage Analyst Prop GLB Mount Point (beside Stage Wing Desk)
+    const stagePropCustomMount = new THREE.Group();
+    stagePropCustomMount.position.set(2.85, 0.24, 0.18);
+    podiumGroup.add(stagePropCustomMount);
 
     // Auctioneer Left Arm resting on Lectern
     const auctLeftArm = new THREE.Mesh(
@@ -2083,7 +2206,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
         deskGroup.add(mgrGroup);
 
-        // Right Chief Bidder: Articulated 2-Joint Arm + Branded 3D Bidding Paddle
+        // Right Chief Bidder: Articulated 2-Joint Arm + Sculpted Hand + Branded 3D Bidding Paddle
         if (mIdx === 2) {
           const shoulderPivot = new THREE.Group();
           shoulderPivot.position.set(seat.x + 0.18, 0.96, seat.z + 0.1);
@@ -2101,6 +2224,12 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           elbowPivot.position.set(0, 0, 0.32);
           shoulderPivot.add(elbowPivot);
 
+          const elbowSphere = new THREE.Mesh(
+            track(new THREE.SphereGeometry(0.042, 10, 10)),
+            teamJerseyMat
+          );
+          elbowPivot.add(elbowSphere);
+
           const forearm = new THREE.Mesh(
             track(new THREE.CylinderGeometry(0.04, 0.034, 0.3, 10)),
             teamJerseyMat
@@ -2108,6 +2237,13 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           forearm.rotation.x = Math.PI / 2;
           forearm.position.set(0, 0, 0.15);
           elbowPivot.add(forearm);
+
+          const handGrip = new THREE.Mesh(
+            track(new THREE.SphereGeometry(0.038, 10, 10)),
+            track(new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.54 }))
+          );
+          handGrip.position.set(0, 0.02, 0.29);
+          elbowPivot.add(handGrip);
 
           // Anodized Gold Paddle Shaft + Double-Sided Branded Disc
           const paddleShaft = new THREE.Mesh(
@@ -2167,7 +2303,9 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
           desks.push({
             teamId: tid,
+            theta,
             group: deskGroup,
+            leadBidderRoot: person.root,
             shoulderPivot,
             elbowPivot,
             screenCanvas,
@@ -2472,9 +2610,9 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           dEntry.screenTex.needsUpdate = true;
         }
 
-        // Second-order spring kinematics on Shoulder + Elbow for snappy, lifelike 3D paddle lift!
-        const targetShoulder = isLeading ? -0.92 : 0.58;
-        const stiffness = 135;
+        // Second-order spring kinematics on Shoulder + Elbow + subtle forward torso lean
+        const targetShoulder = isLeading ? -0.94 : 0.58;
+        const stiffness = 155;
         const damping = 14;
         const accel =
           (targetShoulder - dEntry.shoulderAngle) * stiffness - dEntry.shoulderVel * damping;
@@ -2482,9 +2620,17 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         dEntry.shoulderAngle += dEntry.shoulderVel * delta;
         dEntry.shoulderPivot.rotation.x = dEntry.shoulderAngle;
 
-        const targetElbow = isLeading ? -0.35 : 0.42;
+        const targetElbow = isLeading ? -0.36 : 0.42;
         dEntry.elbowAngle = THREE.MathUtils.damp(dEntry.elbowAngle, targetElbow, 12, delta);
         dEntry.elbowPivot.rotation.x = dEntry.elbowAngle;
+
+        const targetLean = isLeading ? 0.08 : 0;
+        dEntry.leadBidderRoot.rotation.x = THREE.MathUtils.damp(
+          dEntry.leadBidderRoot.rotation.x,
+          targetLean,
+          8,
+          delta
+        );
 
         const targetRing = isLeading
           ? 0.95
@@ -2503,7 +2649,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
         );
         dEntry.beamMat.opacity = THREE.MathUtils.damp(
           dEntry.beamMat.opacity,
-          isLeading ? 0.17 : isInspected ? 0.08 : 0,
+          isLeading ? 0.19 : isInspected ? 0.09 : 0,
           8,
           delta
         );
@@ -2556,6 +2702,136 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
+    // 8. Hardware-GPU Post-Processing Pipeline (Bloom on gold LEDs & spotlights; skipped cleanly on software WebGL)
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      composer.setSize(width, height);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.26,
+        0.42,
+        0.92
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    }
+
+    // 9. Custom GLB/GLTF Model Slot Manager (zero 404s by default; mounts user-uploaded or URL .glb rigs)
+    const activeCustomAssets: Partial<Record<StudioModelSlot, LoadedGltfAsset[]>> = {};
+    const slotAbortControllers: Partial<Record<StudioModelSlot, AbortController>> = {};
+    const slotVersions: Record<StudioModelSlot, number> = {
+      auctioneer: 0,
+      centerpiece: 0,
+      stageProp: 0,
+    };
+
+    const clearSlotAssets = (slot: StudioModelSlot) => {
+      const list = activeCustomAssets[slot];
+      if (list) {
+        list.forEach((asset) => {
+          asset.group.parent?.remove(asset.group);
+          asset.dispose();
+        });
+        delete activeCustomAssets[slot];
+      }
+      if (slot === 'auctioneer') {
+        auctioneerRig.root.visible = true;
+        auctLeftArm.visible = true;
+      } else if (slot === 'centerpiece') {
+        trophyCups.forEach((cup) => {
+          cup.visible = true;
+        });
+      }
+    };
+
+    const applyStudioSlots = (nextSlots?: StudioSlotsState) => {
+      if (!nextSlots) return;
+      (['auctioneer', 'centerpiece', 'stageProp'] as StudioModelSlot[]).forEach((slot) => {
+        const cfg = nextSlots[slot];
+        slotAbortControllers[slot]?.abort();
+
+        if (!cfg || cfg.sourceType === 'procedural') {
+          clearSlotAssets(slot);
+          callbacksRef.current.onSlotAnimationsDetected?.(slot, []);
+          return;
+        }
+
+        const version = ++slotVersions[slot];
+        const ac = new AbortController();
+        slotAbortControllers[slot] = ac;
+
+        if (slot === 'centerpiece') {
+          Promise.all([
+            loadGltfForSlot({ config: cfg, isSoftwareGl, maxAniso, signal: ac.signal }),
+            loadGltfForSlot({ config: cfg, isSoftwareGl, maxAniso, signal: ac.signal }),
+          ])
+            .then(([leftAsset, rightAsset]) => {
+              if (ac.signal.aborted || version !== slotVersions[slot]) {
+                leftAsset?.dispose();
+                rightAsset?.dispose();
+                return;
+              }
+              clearSlotAssets('centerpiece');
+              if (leftAsset && rightAsset) {
+                trophyCups.forEach((cup) => {
+                  cup.visible = false;
+                });
+                trophyCustomMountGroups[0].add(leftAsset.group);
+                trophyCustomMountGroups[1].add(rightAsset.group);
+                activeCustomAssets.centerpiece = [leftAsset, rightAsset];
+                callbacksRef.current.onSlotAnimationsDetected?.('centerpiece', leftAsset.clipNames);
+              }
+            })
+            .catch((err) => {
+              if (!ac.signal.aborted) {
+                callbacksRef.current.onSlotLoadError?.(
+                  slot,
+                  err instanceof Error ? err.message : 'Unable to load GLB model.'
+                );
+              }
+            });
+          return;
+        }
+
+        loadGltfForSlot({ config: cfg, isSoftwareGl, maxAniso, signal: ac.signal })
+          .then((asset) => {
+            if (ac.signal.aborted || version !== slotVersions[slot]) {
+              asset?.dispose();
+              return;
+            }
+            clearSlotAssets(slot);
+            if (!asset) return;
+
+            if (slot === 'auctioneer') {
+              auctioneerRig.root.visible = false;
+              auctLeftArm.visible = false;
+              auctioneerCustomMount.add(asset.group);
+            } else {
+              stagePropCustomMount.add(asset.group);
+            }
+            activeCustomAssets[slot] = [asset];
+            callbacksRef.current.onSlotAnimationsDetected?.(slot, asset.clipNames);
+          })
+          .catch((err) => {
+            if (!ac.signal.aborted) {
+              callbacksRef.current.onSlotLoadError?.(
+                slot,
+                err instanceof Error ? err.message : 'Unable to load GLB model.'
+              );
+            }
+          });
+      });
+    };
+
+    studioSlotSyncRef.current = applyStudioSlots;
+    if (latestSlotsRef.current) {
+      applyStudioSlots(latestSlotsRef.current);
+    }
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -2571,6 +2847,7 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
     let cardRotY = Math.PI;
     let prevPhase = '';
     let confettiLife = 0;
+    let auctioneerHeadYaw = 0;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext | null;
@@ -2605,6 +2882,33 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       drawResultCard();
       syncDesks(delta);
 
+      // Update any rigged GLB AnimationMixers
+      (['auctioneer', 'centerpiece', 'stageProp'] as StudioModelSlot[]).forEach((slot) => {
+        const list = activeCustomAssets[slot];
+        if (!list) return;
+        for (let i = 0; i < list.length; i++) {
+          list[i].mixer?.update(delta);
+        }
+      });
+
+      // Living stadium kinematics: scrolling overhead LED fascia + glinting championship trophies
+      fasciaTex.offset.x = (fasciaTex.offset.x + delta * 0.025) % 1;
+      for (let i = 0; i < trophyCups.length; i++) {
+        trophyCups[i].rotation.y += delta * 0.45;
+      }
+
+      // Auctioneer & Co-Host expressive breathing and bidder head-tracking
+      const leadDesk = r.highestBidderTeamId
+        ? desks.find((dItem) => dItem.teamId === r.highestBidderTeamId)
+        : null;
+      const targetAuctYaw = leadDesk ? Math.sin(leadDesk.theta) * 0.36 : Math.sin(elapsed * 0.6) * 0.08;
+      auctioneerHeadYaw = THREE.MathUtils.damp(auctioneerHeadYaw, targetAuctYaw, 6, delta);
+      auctioneerRig.headGroup.rotation.y = auctioneerHeadYaw;
+      auctioneerRig.headGroup.rotation.x =
+        r.phase === 'bidding' && remMs > 0 && remMs <= 4500 ? Math.sin(elapsed * 5) * 0.06 : 0;
+      coHostRig.headGroup.rotation.y = 0.14 + Math.sin(elapsed * 0.85) * 0.08;
+      coHostRig.headGroup.rotation.x = -0.04 + Math.sin(elapsed * 1.1) * 0.03;
+
       // Animate subtle gold bid pulse halo around tabletop rim (never obscures faces)
       if (bidWaveLife > 0) {
         bidWaveLife -= delta;
@@ -2621,8 +2925,15 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
           gavelAngle = -0.05;
           shockScale = 1;
           shockOpacity = 0.95;
-          confettiLife = 2.0;
+          confettiLife = 2.2;
           confettiMesh.visible = true;
+
+          const winF = r.highestBidderTeamId
+            ? FRANCHISES[r.highestBidderTeamId as TeamId]
+            : null;
+          _primaryConfettiColor.set(winF ? winF.primaryColor : '#0B3B8C');
+          _accentConfettiColor.set(winF ? winF.secondaryColor : '#FFFFFF');
+
           confettiParticles.forEach((pt, idx) => {
             pt.x = ((idx % 5) - 2) * 0.25;
             pt.y = 2.4;
@@ -2630,9 +2941,20 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
             pt.vx = ((idx % 11) - 5) * 0.78;
             pt.vy = 2.7 + (idx % 6) * 0.85;
             pt.vz = (((idx * 3) % 11) - 5) * 0.78;
+            _tmpColor.copy(
+              idx % 3 === 0 ? _goldHexColor : idx % 3 === 1 ? _primaryConfettiColor : _accentConfettiColor
+            );
+            confettiMesh.setColorAt(idx, _tmpColor);
           });
+          if (confettiMesh.instanceColor) {
+            confettiMesh.instanceColor.needsUpdate = true;
+          }
+
+          activeCustomAssets.auctioneer?.[0]?.playByKeywords(['gavel', 'celebrate', 'cheer', 'win'], true);
         } else if (r.phase === 'unsold_banner') {
           gavelAngle = -0.02;
+        } else if (r.phase === 'bidding') {
+          activeCustomAssets.auctioneer?.[0]?.playByKeywords(['idle', 'talk', 'stand'], false);
         }
         prevPhase = r.phase;
       }
@@ -2743,7 +3065,11 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       }
 
       controls.update();
-      renderer.render(scene, camera);
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
@@ -2765,7 +3091,13 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       camera.fov = computeAdaptiveFov(viewportAspect);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+      renderer.setPixelRatio(pr);
+      if (composer) {
+        composer.setPixelRatio(pr);
+        composer.setSize(w, h);
+        bloomPass?.resolution.set(w, h);
+      }
 
       if (crossedOrientation) {
         const preset = stateRef.current.cameraPreset;
@@ -2786,7 +3118,8 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
 
       if (!contextLost) {
         controls.update();
-        renderer.render(scene, camera);
+        if (composer) composer.render();
+        else renderer.render(scene, camera);
       }
     };
     const ro = new ResizeObserver(onResize);
@@ -2804,6 +3137,11 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
+      (['auctioneer', 'centerpiece', 'stageProp'] as StudioModelSlot[]).forEach((slot) => {
+        slotAbortControllers[slot]?.abort();
+        clearSlotAssets(slot);
+      });
+      composer?.dispose();
       controls.dispose();
       disposables.forEach((item) => item.dispose());
       renderer.dispose();
@@ -2812,6 +3150,11 @@ export const AuctionRoom3D: React.FC<AuctionRoom3DProps> = ({
       }
     };
   }, []);
+
+  // Sync runtime updates to custom .glb/.gltf Studio Model Slots without resetting WebGL
+  useEffect(() => {
+    studioSlotSyncRef.current(studioSlots);
+  }, [studioSlots]);
 
   if (webglError) {
     const leaderTeam =

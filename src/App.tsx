@@ -264,10 +264,11 @@ export default function App() {
     }
   }, [activeRoom, user, myTeamId]);
 
-  // Presence Heartbeat + Automatic Host Migration (every 6s in Firestore room)
+  // Presence Heartbeat + Automatic Host Migration (every 9s + immediate wake on tab focus)
   useEffect(() => {
     if (!user || !firestoreRoom || firestoreRoom.status === 'completed') return;
-    const interval = window.setInterval(() => {
+    const ping = () => {
+      if (document.visibilityState === 'hidden') return;
       sendParticipantHeartbeat({
         roomCode: firestoreRoom.roomCode,
         uid: user.uid,
@@ -278,8 +279,15 @@ export default function App() {
         participants,
         myUid: user.uid,
       });
-    }, 6000);
-    return () => clearInterval(interval);
+    };
+    const interval = window.setInterval(ping, 9000);
+    window.addEventListener('online', ping);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('online', ping);
+      document.removeEventListener('visibilitychange', ping);
+    };
   }, [user, firestoreRoom, participants, myTeamId]);
 
   // Persist Local Solo / Pass & Play Room to localStorage
@@ -437,21 +445,7 @@ export default function App() {
           auctionStyle,
           setupMode,
           chosenTeamId: teamId,
-        });
-        const queueSeed = Math.floor(Math.random() * 899999) + 100000;
-        const queue = buildAuctionQueue(setupMode, queueSeed);
-        const first = queue[0];
-        const durationMs = (auctionStyle === 'accelerated' ? 9 : 16) * 1000;
-        await updateDoc(doc(db, 'rooms', code), {
-          status: 'live',
-          phase: 'bidding',
-          queueSeed,
-          queueIndex: 0,
-          currentPlayerId: first.id,
-          currentSetCode: first.setCode,
-          currentBidLakhs: first.basePriceLakhs,
-          timerEndsAtMs: Date.now() + durationMs,
-          updatedAt: serverTimestamp(),
+          startImmediately: true,
         });
         setLocalSoloRoom(null);
         setActiveRoomCode(code);
